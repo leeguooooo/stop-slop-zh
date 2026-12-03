@@ -17,6 +17,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        id: rust
+        # Runners on the build Mac share ~/.rustup; a concurrent install can fail once there.
+        continue-on-error: ${{ vars.USE_HOSTED_RUNNERS != 'true' }}
+        with:
+          components: rustfmt, clippy
+      - if: steps.rust.outcome == 'failure'
+        run: sleep 30
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.rust.outcome == 'failure'
         with:
           components: rustfmt, clippy
       # A shared ~/.cargo on the build Mac stays warm without the cache.

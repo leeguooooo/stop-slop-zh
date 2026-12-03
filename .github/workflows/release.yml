@@ -31,6 +31,15 @@ jobs:
         with:
           ref: ${{ env.TAG }}
       - uses: dtolnay/rust-toolchain@stable
+        id: rust
+        # Runners on the build Mac share ~/.rustup; a concurrent install can fail once there.
+        continue-on-error: ${{ vars.USE_HOSTED_RUNNERS != 'true' }}
+        with:
+          targets: ${{ matrix.target }}
+      - if: steps.rust.outcome == 'failure'
+        run: sleep 30
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.rust.outcome == 'failure'
         with:
           targets: ${{ matrix.target }}
       - name: build
