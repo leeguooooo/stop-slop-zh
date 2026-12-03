@@ -1,3 +1,4 @@
+# Forks (repository owner other than leeguooooo) always run on GitHub-hosted runners: the build Mac is not theirs.
 name: ci
 # Runners: the self-hosted `build` Mac (Apple Silicon) by default; set the repository variable
 # USE_HOSTED_RUNNERS=true to go back to GitHub-hosted runners.
@@ -9,8 +10,8 @@ on:
 
 jobs:
   rust:
-    if: vars.USE_HOSTED_RUNNERS == 'true' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ vars.USE_HOSTED_RUNNERS == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","build"]') }}
+    if: (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo') || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo') && 'ubuntu-latest' || fromJSON('["self-hosted","build"]') }}
     defaults:
       run:
         working-directory: cli
@@ -19,7 +20,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         id: rust
         # Runners on the build Mac share ~/.rustup; a concurrent install can fail once there.
-        continue-on-error: ${{ vars.USE_HOSTED_RUNNERS != 'true' }}
+        continue-on-error: ${{ (vars.USE_HOSTED_RUNNERS != 'true' && github.repository_owner == 'leeguooooo') }}
         with:
           components: rustfmt, clippy
       - if: steps.rust.outcome == 'failure'
@@ -30,7 +31,7 @@ jobs:
           components: rustfmt, clippy
       # A shared ~/.cargo on the build Mac stays warm without the cache.
       - uses: Swatinem/rust-cache@v2
-        if: vars.USE_HOSTED_RUNNERS == 'true'
+        if: (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo')
         with:
           workspaces: cli
       - run: cargo fmt --check
