@@ -43,6 +43,10 @@ jobs:
         if: steps.rust.outcome == 'failure'
         with:
           targets: ${{ matrix.target }}
+      # The build Mac's runner PATH puts Homebrew's cargo (host target only) ahead of rustup's.
+      - name: use rustup's cargo
+        shell: bash
+        run: echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
       - name: build
         working-directory: cli
         run: cargo build --release --locked --target ${{ matrix.target }}
