@@ -14,17 +14,33 @@ permissions:
 
 jobs:
   lychee:
-    runs-on: ubuntu-latest
+    if: (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo') || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo') && 'ubuntu-latest' || fromJSON('["self-hosted","build"]') }}
     steps:
       - uses: actions/checkout@v4
-      - name: 检查链接
-        id: lychee
+      - name: 检查链接（托管 runner）
+        id: hosted
+        if: (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo')
         uses: lycheeverse/lychee-action@v2
         with:
           args: --no-progress --cache --max-cache-age 1d "**/*.md"
           fail: ${{ github.event_name != 'schedule' }}
+      - name: 检查链接（build Mac）
+        id: local
+        if: ${{ !(vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo') }}
+        shell: bash
+        run: |
+          command -v lychee >/dev/null || brew install lychee
+          mkdir -p lychee
+          set +e
+          lychee --no-progress --cache --max-cache-age 1d --format markdown --output lychee/out.md "**/*.md"
+          code=$?
+          set -e
+          cat lychee/out.md
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" != "schedule" ]; then exit "$code"; fi
       - name: 定时检查发现坏链时开 issue
-        if: github.event_name == 'schedule' && steps.lychee.outputs.exit_code != 0
+        if: github.event_name == 'schedule' && (steps.hosted.outputs.exit_code || steps.local.outputs.exit_code) != '0'
         uses: peter-evans/create-issue-from-file@v6
         with:
           title: 坏链报告
