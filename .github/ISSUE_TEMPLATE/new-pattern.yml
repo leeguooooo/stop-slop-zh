@@ -1,0 +1,51 @@
+name: 新套话 / 新句式
+description: 报一个本 Skill 还没收的中文 AI 写作痕迹
+title: "新套话："
+labels: ["new pattern"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        收录标准：在三篇不同来源（不同模型 / 不同 prompt / 不同作者）的 AI 输出里都出现过。凑不齐三处也可以先报，会标成待观察。
+  - type: input
+    id: pattern
+    attributes:
+      label: 套话或句式
+      description: 词就写词，句式用 XX 占位。
+      placeholder: 在 XX 的浪潮中，
+    validations:
+      required: true
+  - type: dropdown
+    id: file
+    attributes:
+      label: 归到哪里
+      options:
+        - references/phrases.md（词和短语）
+        - references/structures.md（句式和篇章结构）
+        - references/punctuation.md（标点）
+        - SKILL.md 第三节（技术文档 / 对外文档）
+        - SKILL.md 第四节（回复别人）
+        - 不确定
+    validations:
+      required: true
+  - type: textarea
+    id: samples
+    attributes:
+      label: 三处出现的原句
+      description: 每处写模型和版本、让它写的是什么，再贴原句。
+      placeholder: |
+        1. Claude Opus 4.x，写产品发布稿：……
+        2. DeepSeek V3，写周报：……
+        3. GPT-5，回技术问题：……
+    validations:
+      required: true
+  - type: textarea
+    id: rewrite
+    attributes:
+      label: 建议怎么改
+      description: 改写后的句子，以及什么情况下应该保留不改。
+  - type: textarea
+    id: human
+    attributes:
+      label: 人类也这么写吗
+      description: 见过人写的同样说法就贴出来。人也常用的写法会进慎改清单，不进黑名单。
