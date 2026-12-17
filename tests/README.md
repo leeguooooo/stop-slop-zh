@@ -46,3 +46,24 @@ stop-slop compare 改前.md 改后.md --strict   # 结构变了返回非零
 ## 致谢
 
 用例设计参考了 [op7418/humanizer-zh](https://github.com/op7418/humanizer-zh) 的 `tests/`（保留边界的用例和结构检查脚本），以及 [tangwenwen-md/chinese-de-ai-writing](https://github.com/tangwenwen-md/chinese-de-ai-writing) 记录的高热惊厥科普改稿事故。用例文本是本项目重写的。
+
+## 口吻盲测计分
+
+按[盲测方法](../references/chat-style.md#怎么做盲测)收集选择后，在仓库根目录运行下面的示例。只给匿名场景和选项。不要填人名或原话。
+
+```bash
+python3 tests/score_chat.py <<'JSON'
+[
+  {"scene":"接话","send":"skip"},
+  {"scene":"接话","new":"B","guess":"A","voice":"both","send":"B"},
+  {"scene":"交接","new":"A","guess":"unsure","voice":"A","send":"neither"},
+  {"scene":"交接","new":"B","guess":"remember"}
+]
+JSON
+```
+
+- 先判断要不要回。选择不回只填 `scene` 和 `"send":"skip"`，不计入三项分母。想回但两稿都不合适才用 `neither`。
+- `new` 是揭晓后的新稿位置，取 A 或 B。
+- `guess` 是猜的新稿位置，另可填 `unsure`（分不出）或 `remember`（记得原话，整题单列）。
+- `voice` 和 `send` 分别选像本人、愿意直接发的版本。可选 A、B、`both`（都行）或 `neither`（都不行）。没有问过的字段省略。
+- 示例有 1 题不回，合计认出 0/1，像本人 2/2，可直发 1/2。没有分母时显示未测。两版都是试写时不要当成原话盲测计分。
