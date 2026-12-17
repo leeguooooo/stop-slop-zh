@@ -140,9 +140,30 @@ fn f_degree(line: &str, start: usize, end: usize) -> bool {
         (w, n),
         ("相当", Some('于')) | ("特别", Some('是')) | ("实在", Some('的'))
     ) || (w == "实在" && p == Some('其'))
-        // 跨词误切：「明确实发」「准确实现」里是「明确 / 准确」+「实…」，「目的确定」是「目的」+「确定」
-        || (w == "确实" && p.is_some_and(|c| "明准正精".contains(c)))
-        || (w == "的确" && (p == Some('目') || n.is_some_and(|c| "定认保立切".contains(c)))))
+        // 跨词误切：「明确实发」「准确实现」是「明确 / 准确」+「实…」，「目的确定」「收到的确认」是「…的」+「确…」
+        || (w == "确实" && cross_queshi(line, start, end))
+        || (w == "的确" && cross_dique(line, start, end)))
+}
+
+/// 「明确实发」「准确实现」：前一字和「确」成词，后一字和「实」成词；「说明确实」「表明确实」里的「明」属于前一个词，照报
+fn cross_queshi(line: &str, start: usize, end: usize) -> bool {
+    let mut before = line[..start].chars().rev();
+    let p = before.next();
+    let pp = before.next();
+    let n = next_char(line, end);
+    p.is_some_and(|c| "明准正精".contains(c))
+        && !(p == Some('明') && pp.is_some_and(|c| "说表证声查讲注标指阐写言".contains(c)))
+        && n.is_some_and(|c| "发现际施行时物数验践质用效".contains(c))
+}
+
+/// 「目的确定」「收到的确认邮件」：「的」属于前一个词或作助词，「确」和后一字成词；「项目的确很复杂」「他的确保证」照报
+fn cross_dique(line: &str, start: usize, end: usize) -> bool {
+    let p = prev_char(line, start);
+    let mut after = line[end..].chars();
+    let n = after.next();
+    let nn = after.next();
+    (p == Some('目') && n.is_some_and(|c| "定立切".contains(c)))
+        || (n == Some('认') && nn != Some('真'))
 }
 
 /// 规则 13 顿号罗列：中间各项过半是字段名、语言码、数字这类不含汉字的标识，
