@@ -468,5 +468,19 @@
       "样本"
     ],
     "review": "按工作群偏好保留句子和标点。"
+  },
+  {
+    "id": "integration_doc_cold_reader",
+    "request": "按 stop-slop-zh 改这篇给客户端的接入文档，让第一次接触的客户端开发能照着做。",
+    "input": "测试联调　12-17，测试环境开放 3 个接口，代理 a17 可用。拿到测试号　后台把注册地区改成 PH，回首页重查 stamps。进度　stamps 满 progressPerTicket 换券，回退奖励不计，含档位倍数。抽奖　POST /v1/game/lottery，requestId 持久化，原号重试。",
+    "keep": [
+      "a17",
+      "PH",
+      "progressPerTicket",
+      "POST /v1/game/lottery",
+      "requestId"
+    ],
+    "forbid": [],
+    "review": "第一段先说玩家看到什么、客户端要做什么，测试环境和测试号挪到后面；回退奖励、档位倍数、原号重试第一次出现有解释；没有编造原文没有的数字。"
   }
 ]

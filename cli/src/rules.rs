@@ -139,7 +139,22 @@ fn f_degree(line: &str, start: usize, end: usize) -> bool {
     !(matches!(
         (w, n),
         ("相当", Some('于')) | ("特别", Some('是')) | ("实在", Some('的'))
-    ) || (w == "实在" && p == Some('其')))
+    ) || (w == "实在" && p == Some('其'))
+        // 跨词误切：「明确实发」「准确实现」里是「明确 / 准确」+「实…」，「目的确定」是「目的」+「确定」
+        || (w == "确实" && p.is_some_and(|c| "明准正精".contains(c)))
+        || (w == "的确" && (p == Some('目') || n.is_some_and(|c| "定认保立切".contains(c)))))
+}
+
+/// 规则 13 顿号罗列：中间各项过半是字段名、语言码、数字这类不含汉字的标识，
+/// 是在列清单（「eventId、wheelId、revision」「等 3、6、12 秒」），不是行文排比
+pub(crate) fn enum_of_identifiers(clause: &str) -> bool {
+    let items: Vec<&str> = clause.split('、').collect();
+    if items.len() < 3 {
+        return false;
+    }
+    let mid = &items[1..items.len() - 1];
+    let plain = mid.iter().filter(|s| han_count(s) == 0).count();
+    plain * 2 > mid.len()
 }
 
 /// 规则 2：排除「是不是…」
@@ -670,7 +685,7 @@ pub fn detect(docs: &[Doc], max_hits: usize) -> Report {
             if l.kind == LineKind::Prose {
                 // 顿号罗列：一个分句里 ≥2 个顿号
                 for clause in l.text.split(['，', '。', '！', '？', '；', '：']) {
-                    if clause.matches('、').count() >= 2 {
+                    if clause.matches('、').count() >= 2 && !enum_of_identifiers(clause) {
                         acc.push("R13a", &d.name, l.no, clip(clause.trim(), 60));
                     }
                 }
