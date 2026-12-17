@@ -13,7 +13,7 @@ use text::Doc;
 const USAGE: &str = "stop-slop —— 中文 AI 写作痕迹检测（只检测，不改写）
 
 用法：
-  stop-slop detect <文件或目录> [--json] [--max-hits N]
+  stop-slop detect <文件或目录> [--chat] [--json] [--max-hits N]
   stop-slop detect --shots <shots.json|-> [--json] [--max-hits N]
   stop-slop candidates <文件> [--out 路径]
   stop-slop candidates --shots <shots.json|-> [--out 路径]
@@ -187,7 +187,13 @@ fn run() -> Result<(), String> {
             Ok(())
         }
         "detect" => {
-            let o = parse(&args[1..])?;
+            let mut opts = args[1..].to_vec();
+            let chat = opts.iter().any(|v| v == "--chat");
+            opts.retain(|v| v != "--chat");
+            let o = parse(&opts)?;
+            if chat && o.shots.is_some() {
+                return Err("--chat 和 --shots 不能同时使用".into());
+            }
             let r = if let Some(src) = &o.shots {
                 if !o.pos.is_empty() {
                     return Err("--shots 和文件参数只能二选一".into());
@@ -204,10 +210,11 @@ fn run() -> Result<(), String> {
             } else {
                 let [target] = o.pos.as_slice() else {
                     return Err(
-                        "用法：stop-slop detect <文件或目录> [--json] [--max-hits N]".into(),
+                        "用法：stop-slop detect <文件或目录> [--chat] [--json] [--max-hits N]"
+                            .into(),
                     );
                 };
-                rules::detect(&load(target)?, o.max_hits.unwrap_or(5))
+                rules::detect_mode(&load(target)?, o.max_hits.unwrap_or(5), chat)
             };
             if o.json {
                 println!("{}", serde_json::to_string_pretty(&r).unwrap());

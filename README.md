@@ -106,6 +106,8 @@ Claude 会自动读取 SKILL.md 和 references。
 
 ### 检测器（可选）
 
+用 `stop-slop detect message.txt --chat --json` 单独检查私聊。每个文件放一条消息。IM1 提醒检查开头的点名报幕，例如“几条都定了”后面又逐条复述。普通文档不启用这条规则。检测器只看输入文本，不读取聊天记录或个人偏好。代写助手需要在实际发送前重读个人偏好并对照上文。
+
 `stop-slop` 是配套的命令行检测器，只检测不改写，按 SKILL.md 的规则编号输出分级报告。单文件二进制，从 GitHub Release 下载：
 
 ```bash

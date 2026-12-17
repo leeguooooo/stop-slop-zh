@@ -60,6 +60,23 @@ struct LineRule {
     evidence: Option<&'static str>,
 }
 
+#[cfg(test)]
+#[test]
+fn chat_intro_only() {
+    let flags = |s: &str, chat| {
+        detect_mode(&[Doc::parse("msg", s)], 1, chat)
+            .items
+            .iter()
+            .any(|i| i.id == "IM1" && i.flagged)
+    };
+    assert!(flags("Alex，两条都定了：\n\n1. 明早发", true));
+    assert!(flags("先说结论：明天发", true));
+    assert!(!flags("Alex，两条都定了：", false));
+    assert!(!flags("小陈，今晚你值班么", true));
+    assert!(!flags("两条都定了吗？", true));
+    assert!(!flags("好\n\n结论如下：", true));
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Hit {
     pub file: String,
@@ -640,7 +657,26 @@ fn context(line: &str, start: usize, end: usize) -> String {
 }
 
 pub fn detect(docs: &[Doc], max_hits: usize) -> Report {
-    let rules = line_rules();
+    detect_mode(docs, max_hits, false)
+}
+
+pub fn detect_mode(docs: &[Doc], max_hits: usize, chat: bool) -> Report {
+    let mut rules = line_rules();
+    if chat {
+        rules.push(LineRule {
+            id: "IM1",
+            level: Level::B,
+            rule: "4.0",
+            name: "私聊开头先宣布结论",
+            pattern: r"^\s*(?:[\p{Han}A-Za-z0-9_.·-]{1,24}[,，]\s*)?(?:(?:这|上面这)?[一二两三四五六七八九十几0-9]+(?:条|点|件事|个问题|项)(?:都|已经|都已经)?(?:定了|确认了|敲定了|定下来了)|(?:先说结论|结论如下|统一回复一下|逐条回复如下))\s*(?:[：:。！!]|$)",
+            scope: Scope::ProseStart,
+            filter: None,
+            human: None,
+            ai: None,
+            advice: "直接接上文说决定和分工，删掉点名报幕。对方已经解释过的方案不用再讲一遍",
+            evidence: Some("私聊编辑提示，不判断作者身份"),
+        });
+    }
     let compiled: Vec<Regex> = rules
         .iter()
         .map(|r| Regex::new(r.pattern).expect("内置正则有误"))
@@ -658,15 +694,19 @@ pub fn detect(docs: &[Doc], max_hits: usize) -> Report {
     let pattern_heading = Regex::new(r"[：:？?]|为什么").unwrap();
 
     for d in docs {
+        let first = d.lines.iter().position(|line| !line.raw.trim().is_empty());
         han += d.han_total();
 
-        for l in &d.lines {
+        for (idx, l) in d.lines.iter().enumerate() {
             let in_scope = |s: Scope| match s {
                 Scope::Text => matches!(l.kind, LineKind::Prose | LineKind::List),
                 Scope::ProseStart => l.kind == LineKind::Prose,
                 Scope::Heading => l.kind == LineKind::Heading,
             };
             for (r, re) in rules.iter().zip(&compiled) {
+                if r.id == "IM1" && Some(idx) != first {
+                    continue;
+                }
                 if !in_scope(r.scope) {
                     continue;
                 }
@@ -979,7 +1019,7 @@ pub fn detect(docs: &[Doc], max_hits: usize) -> Report {
     Report {
         version: env!("CARGO_PKG_VERSION").to_string(),
         meta: Meta {
-            mode: "text".into(),
+            mode: if chat { "chat" } else { "text" }.into(),
             files: docs.len(),
             han,
             paragraphs,
