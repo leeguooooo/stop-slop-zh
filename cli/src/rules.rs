@@ -79,6 +79,45 @@ fn chat_intro_only() {
 
 #[cfg(test)]
 #[test]
+fn chat_context() {
+    let flags = |msg: &str, history: &[String]| {
+        detect_history(&[Doc::parse("draft", msg)], 1, true, history)
+            .items
+            .into_iter()
+            .filter(|i| i.flagged)
+            .map(|i| i.id)
+            .collect::<Vec<_>>()
+    };
+    let draft = "发完我在这条下面回你";
+    let mut prior = vec![
+        "我在那条需求下面回你".to_string(),
+        "部署完再告诉你".to_string(),
+    ];
+    assert!(!flags(draft, &prior[..1]).iter().any(|id| id == "IM3"));
+    assert!(flags(draft, &prior).iter().any(|id| id == "IM3"));
+    assert!(flags("已经修好了", &prior).is_empty());
+    prior.extend(vec!["好".into(); 9]);
+    assert!(!flags(draft, &prior).iter().any(|id| id == "IM3"));
+    assert!(flags("交给做导出的那条线了", &[])
+        .iter()
+        .any(|id| id == "IM4"));
+    assert!(flags("看了代码，按问题回：", &[])
+        .iter()
+        .any(|id| id == "IM4"));
+    assert!(flags("已部署，批量还没测", &[]).is_empty());
+    assert!(flags(
+        &format!(
+            "上 test 了，14:20 部署完，实测了。{}",
+            "导出正常".repeat(21)
+        ),
+        &[]
+    )
+    .iter()
+    .any(|id| id == "IM5"));
+}
+
+#[cfg(test)]
+#[test]
 fn chat_lecture_reply() {
     let flags = |s: &str, chat| {
         detect_mode(&[Doc::parse("msg", s)], 5, chat)
@@ -685,11 +724,31 @@ fn context(line: &str, start: usize, end: usize) -> String {
 }
 
 pub fn detect(docs: &[Doc], max_hits: usize) -> Report {
-    detect_mode(docs, max_hits, false)
+    detect_history(docs, max_hits, false, &[])
 }
 
-pub fn detect_mode(docs: &[Doc], max_hits: usize, chat: bool) -> Report {
+#[cfg(test)]
+fn detect_mode(docs: &[Doc], max_hits: usize, chat: bool) -> Report {
+    detect_history(docs, max_hits, chat, &[])
+}
+
+pub fn detect_history(docs: &[Doc], max_hits: usize, chat: bool, history: &[String]) -> Report {
     let mut rules = line_rules();
+    let follow = Regex::new(r"(?:在|到|回在)?(?:这|那)(?:条|个帖|个消息|个话题|条消息|条需求)(?:下[面边]?|里|底下)(?:再|跟你|给你|我|直接|统一|会|再给你){0,3}(?:回|说|同步|通知|更新)|(?:部署完|上线后|上完|发完|上了|好了|改完)(?:了|后)?[ ，,]*(?:我|会|再|来|给你|在群里|到时){0,4}(?:回你|告诉你|通知你|同步给你|说一声)").unwrap();
+    let repeated = chat
+        && history
+            .iter()
+            .rev()
+            .take(10)
+            .filter(|msg| follow.is_match(msg))
+            .take(2)
+            .count()
+            == 2;
+    let internal = Regex::new(r"(?:交给|转给|分给|安排|让|派给).{0,18}(?:那条线|这条线|另一个会话|子会话|子代理|那边的代理|子任务|子[ Aa]gent)|(?:看了|查了|对了)(?:下|一下)?(?:代码|文档|实现)[，, ]+按(?:问题|顺序|条|点)(?:逐条)?回(?:答|复)?[：:]").unwrap();
+    let rollout = Regex::new(r"(?:部署完|已部署|上了?\s*test|发到正式服|已上线|上生产)").unwrap();
+    let detail =
+        Regex::new(r"(?:\d{1,2}[:：]\d{2}|重放|重试|实测|新建号|跑了一遍|验证过|[0-9]{8,})")
+            .unwrap();
     if chat {
         rules.push(LineRule {
             id: "IM1",
@@ -867,6 +926,35 @@ pub fn detect_mode(docs: &[Doc], max_hits: usize, chat: bool) -> Report {
                 .filter(|l| matches!(l.kind, LineKind::Prose | LineKind::List))
                 .collect();
             let msg_han: usize = lines.iter().map(|l| han_count(&l.text)).sum();
+            let message = lines
+                .iter()
+                .map(|l| l.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            for (id, pattern, enabled) in [
+                ("IM3", &follow, repeated),
+                ("IM4", &internal, true),
+                (
+                    "IM5",
+                    &rollout,
+                    msg_han >= 80 && detail.find_iter(&message).count() >= 2,
+                ),
+            ] {
+                if !enabled {
+                    continue;
+                }
+                if let Some((line, m)) = lines
+                    .iter()
+                    .find_map(|l| pattern.find(&l.text).map(|m| (l, m)))
+                {
+                    acc.push(
+                        id,
+                        &d.name,
+                        line.no,
+                        context(&line.text, m.start(), m.end()),
+                    );
+                }
+            }
             let mut kinds = 0;
             let mut found = Vec::new();
             for (kind, re) in &lecture {
@@ -991,6 +1079,36 @@ pub fn detect_mode(docs: &[Doc], max_hits: usize, chat: bool) -> Report {
         Some("启发式，精判跑 candidates 的 rename 类"),
     );
     if chat {
+        for (id, name, advice) in [
+            (
+                "IM3",
+                "反复预告回复位置或时间",
+                "最近十条中已至少两次预告回复。只说这次的新进展，保留对方要求的时间。",
+            ),
+            (
+                "IM4",
+                "转述内部分工或答题开场",
+                "直接答问题，删去内部任务流转和答题开场，保留真实负责人。",
+            ),
+            (
+                "IM5",
+                "进度回复夹带验证流水",
+                "先交代结果和限制。对方没问的验证细节移到文档。",
+            ),
+        ] {
+            mk(
+                id,
+                Level::B,
+                "4.0",
+                name,
+                acc.take(id),
+                false,
+                None,
+                None,
+                advice,
+                Some("聊天编辑提示，不判断作者身份"),
+            );
+        }
         mk(
             "IM2",
             Level::B,

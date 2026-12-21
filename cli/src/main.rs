@@ -13,7 +13,7 @@ use text::Doc;
 const USAGE: &str = "stop-slop —— 中文 AI 写作痕迹检测（只检测，不改写）
 
 用法：
-  stop-slop detect <文件或目录> [--chat] [--json] [--max-hits N]
+  stop-slop detect <文件或目录> [--chat [--history history.json|-]] [--json] [--max-hits N]
   stop-slop detect --shots <shots.json|-> [--json] [--max-hits N]
   stop-slop candidates <文件> [--out 路径]
   stop-slop candidates --shots <shots.json|-> [--out 路径]
@@ -190,6 +190,17 @@ fn run() -> Result<(), String> {
             let mut opts = args[1..].to_vec();
             let chat = opts.iter().any(|v| v == "--chat");
             opts.retain(|v| v != "--chat");
+            let history = if let Some(i) = opts.iter().position(|a| a == "--history") {
+                if !chat || i + 1 == opts.len() {
+                    return Err("--history 需要 --chat 和历史 JSON 文件或 -".into());
+                }
+                let src = opts.remove(i + 1);
+                opts.remove(i);
+                serde_json::from_str::<Vec<String>>(&read_input(&src)?)
+                    .map_err(|_| "历史必须是从旧到新的字符串数组")?
+            } else {
+                Vec::new()
+            };
             let o = parse(&opts)?;
             if chat && o.shots.is_some() {
                 return Err("--chat 和 --shots 不能同时使用".into());
@@ -210,11 +221,11 @@ fn run() -> Result<(), String> {
             } else {
                 let [target] = o.pos.as_slice() else {
                     return Err(
-                        "用法：stop-slop detect <文件或目录> [--chat] [--json] [--max-hits N]"
+                        "用法：stop-slop detect <文件或目录> [--chat [--history history.json|-]] [--json] [--max-hits N]"
                             .into(),
                     );
                 };
-                rules::detect_mode(&load(target)?, o.max_hits.unwrap_or(5), chat)
+                rules::detect_history(&load(target)?, o.max_hits.unwrap_or(5), chat, &history)
             };
             if o.json {
                 println!("{}", serde_json::to_string_pretty(&r).unwrap());
