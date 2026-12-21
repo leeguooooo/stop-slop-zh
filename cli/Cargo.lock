@@ -115,7 +115,7 @@ dependencies = [
 
 [[package]]
 name = "stop-slop"
-version = "1.12.0"
+version = "1.12.1"
 dependencies = [
  "regex",
  "serde",

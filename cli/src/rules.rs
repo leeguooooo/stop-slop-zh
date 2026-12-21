@@ -96,6 +96,23 @@ fn chat_context() {
     assert!(!flags(draft, &prior[..1]).iter().any(|id| id == "IM3"));
     assert!(flags(draft, &prior).iter().any(|id| id == "IM3"));
     assert!(flags("已经修好了", &prior).is_empty());
+    assert!(flags("时间回在这条下面", &prior)
+        .iter()
+        .any(|id| id == "IM3"));
+    assert!(flags(
+        draft,
+        &["测试时间回在这条下面".into(), "结果也在那条下面回".into()]
+    )
+    .iter()
+    .any(|id| id == "IM3"));
+    let diagnostic = "查了日志，job_id 12345678 的 retry_count 是 2。";
+    assert!(!flags(diagnostic, &[]).iter().any(|id| id == "IM5"));
+    assert!(flags(
+        &format!("{}{}", diagnostic, "文件还在处理。".repeat(25)),
+        &[]
+    )
+    .iter()
+    .any(|id| id == "IM5"));
     prior.extend(vec!["好".into(); 9]);
     assert!(!flags(draft, &prior).iter().any(|id| id == "IM3"));
     assert!(flags("交给做导出的那条线了", &[])
@@ -734,7 +751,7 @@ fn detect_mode(docs: &[Doc], max_hits: usize, chat: bool) -> Report {
 
 pub fn detect_history(docs: &[Doc], max_hits: usize, chat: bool, history: &[String]) -> Report {
     let mut rules = line_rules();
-    let follow = Regex::new(r"(?:在|到|回在)?(?:这|那)(?:条|个帖|个消息|个话题|条消息|条需求)(?:下[面边]?|里|底下)(?:再|跟你|给你|我|直接|统一|会|再给你){0,3}(?:回|说|同步|通知|更新)|(?:部署完|上线后|上完|发完|上了|好了|改完)(?:了|后)?[ ，,]*(?:我|会|再|来|给你|在群里|到时){0,4}(?:回你|告诉你|通知你|同步给你|说一声)").unwrap();
+    let follow = Regex::new(r"(?:回|回复|同步)在(?:这|那)(?:条|条需求|条消息|个话题)(?:下[面边]?|里|底下)|(?:在|到)?(?:这|那)(?:条|个帖|个消息|个话题|条消息|条需求)(?:下[面边]?|里|底下)(?:再|跟你|给你|我|直接|统一|会|再给你){0,3}(?:回|说|同步|通知|更新)|(?:部署完|上线后|上完|发完|上了|好了|改完)(?:了|后)?[ ，,]*(?:我|会|再|来|给你|在群里|到时){0,4}(?:回你|告诉你|通知你|同步给你|说一声)").unwrap();
     let repeated = chat
         && history
             .iter()
@@ -746,6 +763,11 @@ pub fn detect_history(docs: &[Doc], max_hits: usize, chat: bool, history: &[Stri
             == 2;
     let internal = Regex::new(r"(?:交给|转给|分给|安排|让|派给).{0,18}(?:那条线|这条线|另一个会话|子会话|子代理|那边的代理|子任务|子[ Aa]gent)|(?:看了|查了|对了)(?:下|一下)?(?:代码|文档|实现)[，, ]+按(?:问题|顺序|条|点)(?:逐条)?回(?:答|复)?[：:]").unwrap();
     let rollout = Regex::new(r"(?:部署完|已部署|上了?\s*test|发到正式服|已上线|上生产)").unwrap();
+    let investigation =
+        Regex::new(r"(?:查了|核对了|看了|调了).{0,14}(?:库|日志|记录|链路)").unwrap();
+    let trace =
+        Regex::new(r"[a-zA-Z][a-zA-Z0-9]*_[a-zA-Z0-9_]+|[a-zA-Z][a-zA-Z0-9_.]*=\d+|[0-9]{8,}")
+            .unwrap();
     let detail =
         Regex::new(r"(?:\d{1,2}[:：]\d{2}|重放|重试|实测|新建号|跑了一遍|验证过|[0-9]{8,})")
             .unwrap();
@@ -931,13 +953,17 @@ pub fn detect_history(docs: &[Doc], max_hits: usize, chat: bool, history: &[Stri
                 .map(|l| l.text.as_str())
                 .collect::<Vec<_>>()
                 .join(" ");
+            let diagnostic = msg_han >= 120
+                && trace.find_iter(&message).take(3).count() == 3
+                && investigation.is_match(&message);
             for (id, pattern, enabled) in [
                 ("IM3", &follow, repeated),
                 ("IM4", &internal, true),
                 (
                     "IM5",
-                    &rollout,
-                    msg_han >= 80 && detail.find_iter(&message).count() >= 2,
+                    if diagnostic { &investigation } else { &rollout },
+                    (msg_han >= 80 && detail.find_iter(&message).take(2).count() == 2)
+                        || diagnostic,
                 ),
             ] {
                 if !enabled {
