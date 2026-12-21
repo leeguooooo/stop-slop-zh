@@ -750,6 +750,22 @@ fn detect_mode(docs: &[Doc], max_hits: usize, chat: bool) -> Report {
 }
 
 pub fn detect_history(docs: &[Doc], max_hits: usize, chat: bool, history: &[String]) -> Report {
+    detect_context(
+        docs,
+        max_hits,
+        chat,
+        history,
+        &crate::chat::Context::default(),
+    )
+}
+
+pub fn detect_context(
+    docs: &[Doc],
+    max_hits: usize,
+    chat: bool,
+    history: &[String],
+    context_data: &crate::chat::Context,
+) -> Report {
     let mut rules = line_rules();
     let follow = Regex::new(r"(?:回|回复|同步)在(?:这|那)(?:条|条需求|条消息|个话题)(?:下[面边]?|里|底下)|(?:在|到)?(?:这|那)(?:条|个帖|个消息|个话题|条消息|条需求)(?:下[面边]?|里|底下)(?:再|跟你|给你|我|直接|统一|会|再给你){0,3}(?:回|说|同步|通知|更新)|(?:部署完|上线后|上完|发完|上了|好了|改完)(?:了|后)?[ ，,]*(?:我|会|再|来|给你|在群里|到时){0,4}(?:回你|告诉你|通知你|同步给你|说一声)").unwrap();
     let repeated = chat
@@ -953,6 +969,15 @@ pub fn detect_history(docs: &[Doc], max_hits: usize, chat: bool, history: &[Stri
                 .map(|l| l.text.as_str())
                 .collect::<Vec<_>>()
                 .join(" ");
+            let raw = d
+                .lines
+                .iter()
+                .map(|l| l.raw.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            for id in crate::chat::findings(context_data, &raw, msg_han) {
+                acc.push(id, &d.name, 1, clip(&raw, 48));
+            }
             let diagnostic = msg_han >= 120
                 && trace.find_iter(&message).take(3).count() == 3
                 && investigation.is_match(&message);
@@ -1106,6 +1131,10 @@ pub fn detect_history(docs: &[Doc], max_hits: usize, chat: bool, history: &[Stri
     );
     if chat {
         for (id, name, advice) in [
+            (
+                "IM6","推测可能被改成定论","对照初稿逐项保留不确定性。没有新证据就恢复限定或只写观察结果，别在无关句子里补一个可能。"),
+            ("IM7","回复超出原问题","先答当前问题。保留必要限制，把未被要求的字段清单、操作说明和排查流水移出群聊。"),
+            ("IM8","有限观察推成绝对结论","区分没观察到和没发生。只写能确认的环节，无法确认的原因明确留空。"),
             (
                 "IM3",
                 "反复预告回复位置或时间",

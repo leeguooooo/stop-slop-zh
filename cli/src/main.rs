@@ -1,6 +1,7 @@
 //! stop-slop：中文 AI 写作痕迹检测 CLI（stop-slop-zh 配套，只检测不改写）。
 
 mod candidates;
+mod chat;
 mod guard;
 mod report;
 mod rules;
@@ -13,7 +14,7 @@ use text::Doc;
 const USAGE: &str = "stop-slop —— 中文 AI 写作痕迹检测（只检测，不改写）
 
 用法：
-  stop-slop detect <文件或目录> [--chat [--history history.json|-]] [--json] [--max-hits N]
+  stop-slop detect <文件或目录> [--chat [--history history.json|-] [--context context.json|-]] [--json] [--max-hits N]
   stop-slop detect --shots <shots.json|-> [--json] [--max-hits N]
   stop-slop candidates <文件> [--out 路径]
   stop-slop candidates --shots <shots.json|-> [--out 路径]
@@ -190,6 +191,20 @@ fn run() -> Result<(), String> {
             let mut opts = args[1..].to_vec();
             let chat = opts.iter().any(|v| v == "--chat");
             opts.retain(|v| v != "--chat");
+            let context = if let Some(i) = opts.iter().position(|a| a == "--context") {
+                if !chat || i + 1 == opts.len() {
+                    return Err("--context 需要 --chat 和上下文 JSON 文件或 -".into());
+                }
+                let src = opts.remove(i + 1);
+                opts.remove(i);
+                if src == "-" && opts.windows(2).any(|pair| pair == ["--history", "-"]) {
+                    return Err("--context 和 --history 不能同时读 stdin".into());
+                }
+                serde_json::from_str::<chat::Context>(&read_input(&src)?)
+                    .map_err(|_| "上下文应为包含可选 question、previous 字符串的 JSON 对象")?
+            } else {
+                chat::Context::default()
+            };
             let history = if let Some(i) = opts.iter().position(|a| a == "--history") {
                 if !chat || i + 1 == opts.len() {
                     return Err("--history 需要 --chat 和历史 JSON 文件或 -".into());
@@ -221,11 +236,16 @@ fn run() -> Result<(), String> {
             } else {
                 let [target] = o.pos.as_slice() else {
                     return Err(
-                        "用法：stop-slop detect <文件或目录> [--chat [--history history.json|-]] [--json] [--max-hits N]"
+                        "用法：stop-slop detect <文件或目录> [--chat [--history history.json|-] [--context context.json|-]] [--json] [--max-hits N]"
                             .into(),
                     );
                 };
-                rules::detect_history(&load(target)?, o.max_hits.unwrap_or(5), chat, &history)
+                let docs = load(target)?;
+                if docs.len() != 1 && (!context.previous.is_empty() || !context.question.is_empty())
+                {
+                    return Err("带上下文时每次只检查一条回复".into());
+                }
+                rules::detect_context(&docs, o.max_hits.unwrap_or(5), chat, &history, &context)
             };
             if o.json {
                 println!("{}", serde_json::to_string_pretty(&r).unwrap());
