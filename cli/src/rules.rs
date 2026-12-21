@@ -77,6 +77,34 @@ fn chat_intro_only() {
     assert!(!flags("好\n\n结论如下：", true));
 }
 
+#[cfg(test)]
+#[test]
+fn chat_lecture_reply() {
+    let flags = |s: &str, chat| {
+        detect_mode(&[Doc::parse("msg", s)], 5, chat)
+            .items
+            .iter()
+            .any(|i| i.id == "IM2" && i.flagged)
+    };
+    let draft = "是这么设计的，到终点那一手掷出对子，走完照样自己再掷一次。只有一种不再掷：这一手是他第三枚棋子到家，他已经走完了，就按顺序轮到下一个人。另外这一手里被定身、或被别人的陷阱拦住，对子也作废。客户端只看 turn 里有没有 reroll_reason 就行。";
+    assert!(flags(draft, true));
+    assert!(!flags(draft, false));
+    assert!(!flags("到终点也一样 走完还是自己掷", true));
+    assert!(!flags("预览能用了，批量导出还没测，先别开给全员", true));
+    // 短消息里顺口带的「另外」「就行」不报
+    assert!(!flags("明天十点来就行，另外带下电脑", true));
+    // 对方要的操作步骤：没有例外和补充的讲解骨架
+    assert!(!flags(
+        "1. 先在后台把 a0 切到测试代理\n2. 打开配置页点导出，等文件下载完\n3. 把导出的文件拖到群里，我这边核对完就去切正式环境",
+        true
+    ));
+    // 只有两类标记
+    assert!(!flags(
+        "这个按钮现在只有管理员能点，普通账号看得到但是灰的。另外导出那边也改过了，跟按钮没关系，你们照旧测导入和预览这两块，有问题直接在群里说",
+        true
+    ));
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Hit {
     pub file: String,
@@ -692,6 +720,25 @@ pub fn detect_mode(docs: &[Doc], max_hits: usize, chat: bool) -> Report {
     let mut sect_lens: Vec<f64> = Vec::new();
     let mut heading_patterned = 0usize;
     let pattern_heading = Regex::new(r"[：:？?]|为什么").unwrap();
+    // IM2：一条消息里同时出现例外、补充、收尾指令、代码标识中的至少三类
+    let lecture: [(&str, Regex); 4] = [
+        (
+            "例外",
+            Regex::new(
+                r"只有(?:一种|一个|一次|两种|这种|在)|除非|例外|除了[^，。；]{0,12}(?:之外|以外)",
+            )
+            .unwrap(),
+        ),
+        (
+            "补充",
+            Regex::new(r"另外|此外|除此之外|还有一种|还有一点|顺带|补充一下").unwrap(),
+        ),
+        ("收尾指令", Regex::new(r"就行|即可|就可以了").unwrap()),
+        (
+            "代码标识",
+            Regex::new(r"[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+|`[^`]+`").unwrap(),
+        ),
+    ];
 
     for d in docs {
         let first = d.lines.iter().position(|line| !line.raw.trim().is_empty());
@@ -812,6 +859,36 @@ pub fn detect_mode(docs: &[Doc], max_hits: usize, chat: bool) -> Report {
         if sect > 0 {
             sect_lens.push(sect as f64);
         }
+
+        if chat {
+            let lines: Vec<_> = d
+                .lines
+                .iter()
+                .filter(|l| matches!(l.kind, LineKind::Prose | LineKind::List))
+                .collect();
+            let msg_han: usize = lines.iter().map(|l| han_count(&l.text)).sum();
+            let mut kinds = 0;
+            let mut found = Vec::new();
+            for (kind, re) in &lecture {
+                let mut any = false;
+                for l in &lines {
+                    for m in re.find_iter(&l.text) {
+                        any = true;
+                        found.push((
+                            l.no,
+                            format!("{kind}：{}", context(&l.text, m.start(), m.end())),
+                        ));
+                    }
+                }
+                kinds += usize::from(any);
+            }
+            if msg_han >= 40 && kinds >= 3 {
+                found.sort_by_key(|(no, _)| *no);
+                for (no, excerpt) in found {
+                    acc.push("IM2", &d.name, no, excerpt);
+                }
+            }
+        }
     }
 
     let kk = (han as f64 / 1000.0).max(0.001);
@@ -913,6 +990,21 @@ pub fn detect_mode(docs: &[Doc], max_hits: usize, chat: bool) -> Report {
         "同一个东西统一回原词；不同对象恰好用近义词的不改",
         Some("启发式，精判跑 candidates 的 rename 类"),
     );
+    if chat {
+        mk(
+            "IM2",
+            Level::B,
+            "4.0",
+            "回复讲成规则说明",
+            acc.take("IM2"),
+            false,
+            None,
+            None,
+            "核对对方问了哪一点：没人问的例外、规则全貌和给别的角色看的字段名删掉；前面已有人答过就只补对方缺的那句。对方要完整步骤或交接时保留",
+            Some("聊天编辑提示，不判断作者身份；只看本条消息，看不到上文"),
+        );
+    }
+
     mk(
         "F1",
         Level::F,
