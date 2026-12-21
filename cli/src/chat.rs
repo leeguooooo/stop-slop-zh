@@ -10,7 +10,7 @@ pub struct Context {
     pub previous: String,
 }
 
-const HEDGES: &str = "大概|可能|估计|推测|疑似|怀疑|也许|看起来|似乎|恐怕|倾向于|猜测|猜是|不排除|尚不确定|不确定|未确认|没确认|待确认|尚未证实|还不能确定|不能排除|暂时无法判断|无法确认|不一定|初步判断|应该是|有待核实|还没确认|尚未确认";
+const HEDGES: &str = "大概|可能|估计|或许|我猜|预计|暂未核实|不能确定|尚不清楚|不清楚|不敢确定|无法确定|还不知道|推测|疑似|怀疑|也许|看起来|似乎|恐怕|倾向于|猜测|猜是|不排除|尚不确定|不确定|未确认|没确认|待确认|尚未证实|还不能确定|不能排除|暂时无法判断|无法确认|不一定|初步判断|应该是|有待核实|还没确认|尚未确认";
 
 fn pairs(text: &str) -> HashSet<(char, char)> {
     let chars: Vec<_> = text.chars().filter(|c| c.is_alphanumeric()).collect();
@@ -24,16 +24,22 @@ fn clauses(msg: &str) -> impl Iterator<Item = &str> {
 }
 
 fn lost_qualifier(old: &str, new: &str, hedge: &Regex) -> bool {
-    let uncertain: Vec<_> = clauses(old)
+    // A comma after an introductory hedge still qualifies the following clause.
+    let prefix =
+        Regex::new(r"((?:我猜|我估计|我怀疑|初步判断|初步推测|目前推测|初步估计))[，,]\s*")
+            .unwrap();
+    let old = prefix.replace_all(old, "$1");
+    let new = prefix.replace_all(new, "$1");
+    let uncertain: Vec<_> = clauses(&old)
         .filter(|s| hedge.is_match(s))
-        .map(|s| pairs(&hedge.replace_all(s, "")))
+        .map(|s| pairs(&hedge.replace_all(s, "").replace("是否", "")))
         .collect();
     if uncertain.is_empty() {
         return false;
     }
-    let unchanged: HashSet<_> = clauses(old).collect();
-    clauses(new).any(|claim| {
-        if hedge.is_match(claim) || unchanged.contains(claim) {
+    let unchanged: HashSet<_> = clauses(&old).collect();
+    let changed = clauses(&new).any(|claim| {
+        if hedge.is_match(claim) || claim.contains("是否") || unchanged.contains(claim) {
             return false;
         }
         let now = pairs(claim);
@@ -49,7 +55,8 @@ fn lost_qualifier(old: &str, new: &str, hedge: &Regex) -> bool {
                     || (shared >= 2 && shared * 2 >= shorter)
                     || (shared >= 3 && stronger))
         })
-    })
+    });
+    changed
 }
 
 fn scope_creep(question: &str, draft: &str, n: usize) -> bool {
@@ -100,7 +107,7 @@ pub fn findings(ctx: &Context, draft: &str, n: usize) -> Vec<&'static str> {
         ids.push("IM7");
     }
     let limited = Regex::new("没查到|查不到|没看到|看不到|没有记录|没记录|没进过|没收到|没有收到|没报错|没有报错|零星|几乎|只看到|只查到").unwrap();
-    let absolute = Regex::new("所以.{0,60}(?:不是|就是|肯定|一定|都没|没在|没有人)|(?:说明|证明|因此|肯定|一定).{0,30}(?:完全正常|没问题|没发|没报|没用|都没|没有人|没断|没有异常|没故障|没有故障)").unwrap();
+    let absolute = Regex::new("所以.{0,60}(?:不是|就是|肯定|一定|都没|没在|没有人)|(?:说明|证明|因此|肯定|一定).{0,30}(?:完全正常|没问题|没有问题|没发|没报|没用|都没|没有人|没断|没有异常|没故障|没有故障)").unwrap();
     if limited.is_match(draft)
         && draft
             .split(['。', '！', '\n', '？', '?'])
@@ -129,6 +136,9 @@ mod tests {
         for (old, new) in [
             ("客户端大概没有提交", "客户端一直没有提交"),
             ("可能超时了", "超时了"),
+            ("未确认是否上线", "已经上线"),
+            ("初步判断，服务端没收到请求", "服务端没收到请求"),
+            ("我猜，代理没转发", "代理没转发"),
             ("估计网关没转发", "网关没转发，可能需要重试"),
             ("旧的采集程序大概没往测试环境发", "那套旧的采集程序一直没发"),
         ] {
@@ -136,6 +146,8 @@ mod tests {
         }
         assert!(check("", "客户端可能未提交", "客户端大概未提交").is_empty());
         assert!(check("", "可能是缓存", "地址没变").is_empty());
+        assert!(check("", "未确认是否上线", "是否上线还要查").is_empty());
+        assert!(check("", "网关可能没转发", "我猜，网关没转发").is_empty());
         assert!(check("", "客户端可能未提交", "客户端是否提交还没确认").is_empty());
     }
     #[test]
