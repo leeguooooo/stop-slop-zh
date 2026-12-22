@@ -10,6 +10,27 @@
 4. 同一场景里，至少两段独立对话跨两个自然周都支持，且没有反例，才列为跨期候选。同一周的观察仍可用于本次试写。近期反例出现时停用有争议的推断，查是否换了对象、条件或习惯。已有明确偏好不自动删除。用户当下的明确要求优先，不必等满两周。
 5. 向本人展示最有用的一两处差异和一条新情境试写。只问影响写法的分歧。确认后按[偏好保存规则](chat-style.md#保存更新和删除)只更新相关条目。继续用未见过的对话验证，分别看是否需要回、像不像本人、能否直接发。
 
+## 从 shikigami 取样本
+
+AI 代发的消息用的也是本人账号，混进样本会越学越像 AI。装了 [shikigami](https://github.com/leeguooooo/shikigami) 的用户，可以让它取飞书里本人亲手打的回复。它会剔除代发记录和明显像 AI 写的内容。
+
+只读本人点名的会话，`--direct` 表示最近的私聊。先征得同意，再在技能目录运行：
+
+```bash
+umask 077
+dir=$(mktemp -d)
+shikigami lark style samples oc_example --days 30 --limit 500 > "$dir/samples.json"
+python3 scripts/style_samples.py learn < "$dir/samples.json"
+```
+
+- `learn` 输出学习用的样本。约五分之一固定留作盲测，只报数量。`quiz` 只给留出题的上文，写完试写稿再用 `answers` 取原话，按[盲测方法](chat-style.md#怎么做盲测)比较。
+- `corrections` 是 AI 发完后本人很快又补的话。先分清是补事实还是改说法，只有改说法才算口吻证据。
+- `basis` 为 `recorded` 的样本有发送记录可查。`filtered` 只靠文字判断，仍可能混入代发，读到像 AI 写的就跳过，不单凭它形成候选。
+- 有固定格式的隐私内容已替换，正文里的人名和业务细节可能还在。分析完删除临时目录，不把样本写进偏好、仓库或公开测试。
+- `shikigami lark style stats` 只给每周数字，用来看本人补话的比例有没有下降。
+
+其他来源的样本整理成同样的 JSON 也能用。顶层是 `{"v":1,"samples":[…]}`，每条含 `thread`、`date`、`scene`、`context` 和 `reply`，后两项是字符串数组。
+
 ## 可选的本机计数工具
 
 有 Python 3.9+ 时，在技能目录运行 [learn_style.py](../scripts/learn_style.py)。助手负责理解对话并提取观察，脚本只合并匿名标记。没有文件权限或 Python 时，按上面的方法在当前对话中处理。
