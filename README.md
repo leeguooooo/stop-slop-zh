@@ -96,6 +96,8 @@ npx skills add leeguooooo/stop-slop-zh
 
 [增量学习指南](references/incremental.md) 提供一个可选的本机计数脚本。它只接收匿名标记，不扫描聊天记录。默认预览，保存统计也不会改写你的偏好。
 
+装了 [shikigami](https://github.com/leeguooooo/shikigami) 的话，可以说「从我点名的飞书群里学我的口吻」。它只取你亲手打的回复，剔除 AI 代发的消息，步骤见[从 shikigami 取样本](references/incremental.md#从-shikigami-取样本)。
+
 ### 偏好存在哪
 
 默认只在当前对话里使用。经你确认，有文件权限的助手可以把分场景的写法保存到 `~/.config/stop-slop-zh/chat-style.md`。你可以说「查看我的聊天偏好」「以后不要问」或「忘掉聊天偏好」。
