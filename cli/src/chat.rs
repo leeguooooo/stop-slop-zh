@@ -8,6 +8,8 @@ use std::collections::HashSet;
 pub struct Context {
     pub question: String,
     pub previous: String,
+    /// 群里其他人最近发的消息，不含本人和代发的。
+    pub others: Vec<String>,
 }
 
 const HEDGES: &str = "大概|可能|估计|或许|我猜|预计|暂未核实|不能确定|尚不清楚|不清楚|不敢确定|无法确定|还不知道|推测|疑似|怀疑|也许|看起来|似乎|恐怕|倾向于|猜测|猜是|不排除|尚不确定|不确定|未确认|没确认|待确认|尚未证实|还不能确定|不能排除|暂时无法判断|无法确认|不一定|初步判断|应该是|有待核实|还没确认|尚未确认";
@@ -118,6 +120,131 @@ pub fn findings(ctx: &Context, draft: &str, n: usize) -> Vec<&'static str> {
     ids
 }
 
+fn size(text: &str) -> usize {
+    let link = Regex::new(r"https?://\S+").unwrap();
+    link.replace_all(text, "")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .count()
+}
+
+fn paragraphs(text: &str) -> usize {
+    text.lines().filter(|l| !l.trim().is_empty()).count()
+}
+
+fn median(mut v: Vec<usize>) -> usize {
+    v.sort_unstable();
+    v[v.len() / 2]
+}
+
+/// 去掉开头的 @人，留下真正的开头。
+fn body(text: &str) -> &str {
+    let mut s = text.trim();
+    while s.starts_with('@') {
+        match s.find(char::is_whitespace) {
+            Some(i) => s = s[i..].trim_start(),
+            None => return "",
+        }
+    }
+    s
+}
+
+fn plain(s: &str) -> Vec<char> {
+    s.chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// 上一稿里并列的事项：顿号隔开的三项以上，或者清单的每一行。
+fn listed(text: &str) -> Vec<String> {
+    let bullet = Regex::new(r"^\s*(?:[-*•]|\d+[.、)）])\s*").unwrap();
+    let tail = Regex::new(
+        r"(?:这|那)?(?:几|[两二三四五六七八九十\d]+)(?:件事|件|项|个|样|条)(?:事情|事)?$|等等?$",
+    )
+    .unwrap();
+    let mut out = Vec::new();
+    for line in text.lines() {
+        if bullet.is_match(line) {
+            out.push(bullet.replace(line, "").trim().to_string());
+            continue;
+        }
+        for clause in line.split(['，', '。', '！', '？', '；', '：', ',', '?']) {
+            if clause.matches('、').count() < 2 {
+                continue;
+            }
+            for item in clause.split('、') {
+                let item = tail.replace(item.trim(), "");
+                let item = item.trim_start_matches(['那', '把', '和', '及']).trim();
+                out.push(item.to_string());
+            }
+        }
+    }
+    out.retain(|s| plain(s).len() >= 2);
+    out
+}
+
+fn dropped(previous: &str, draft: &str) -> Vec<String> {
+    let now = pairs(draft);
+    listed(previous)
+        .into_iter()
+        .filter(|item| {
+            let want = pairs(item);
+            want.intersection(&now).count() * 2 < want.len()
+        })
+        .collect()
+}
+
+/// 和前后几条放在一起才看得出来的问题。history 是本人已发的，从旧到新。
+pub fn in_context(ctx: &Context, history: &[String], draft: &str) -> Vec<(&'static str, String)> {
+    let mut found = Vec::new();
+    let others: Vec<&String> = ctx.others.iter().filter(|s| size(s) > 0).collect();
+    if others.len() >= 5 {
+        let (n, usual) = (
+            size(draft),
+            median(others.iter().map(|s| size(s)).collect()),
+        );
+        let (p, usual_p) = (
+            paragraphs(draft),
+            median(others.iter().map(|s| paragraphs(s)).collect()),
+        );
+        if n > (usual * 4).max(60) {
+            found.push(("IM9", format!("这条 {n} 字，别人平时约 {usual} 字")));
+        } else if p >= 3 && p >= usual_p * 3 {
+            found.push(("IM9", format!("这条 {p} 段，别人平时 {usual_p} 段")));
+        }
+    }
+
+    // 短句的开头结尾本来就容易一样，只比说了一段话的那几条。
+    let long = |s: &str| plain(body(s)).len() >= 20;
+    if long(draft) {
+        let recent: Vec<&str> = history
+            .iter()
+            .rev()
+            .take(10)
+            .map(String::as_str)
+            .filter(|s| long(s))
+            .collect();
+        let open = |s: &str| plain(body(s)).into_iter().take(4).collect::<String>();
+        let close = |s: &str| {
+            let c = plain(s);
+            c[c.len() - 4..].iter().collect::<String>()
+        };
+        let (a, z) = (open(draft), close(draft));
+        let same = |f: &dyn Fn(&str) -> bool| recent.iter().filter(|s| f(s)).count();
+        if same(&|s| open(s) == a) >= 2 {
+            found.push(("IM10", format!("又用「{a}」开头")));
+        } else if same(&|s| close(s) == z) >= 2 {
+            found.push(("IM10", format!("又用「{z}」结尾")));
+        } else if paragraphs(draft) >= 3 && same(&|s| paragraphs(s) >= 3) >= 2 {
+            found.push(("IM10", "最近几条都分成三段以上".into()));
+        }
+    }
+
+    let lost = dropped(&ctx.previous, draft);
+    if !lost.is_empty() {
+        found.push(("IM11", format!("比上一稿少了：{}", lost.join("、"))));
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,6 +253,7 @@ mod tests {
             &Context {
                 question: q.into(),
                 previous: old.into(),
+                ..Context::default()
             },
             new,
             crate::text::han_count(new),
@@ -161,5 +289,67 @@ mod tests {
         assert!(check("有没有总次数", "", "有 count_all，包含免费次数").is_empty());
         assert!(check("", "", "没有记录，所以一定没发").contains(&"IM8"));
         assert!(check("", "", "没有记录，还不能确定是否发送").is_empty());
+    }
+    fn seen(
+        others: &[&str],
+        old: &str,
+        history: &[&str],
+        new: &str,
+    ) -> Vec<(&'static str, String)> {
+        let own = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let ctx = Context {
+            previous: old.into(),
+            others: own(others),
+            ..Context::default()
+        };
+        in_context(&ctx, &own(history), new)
+    }
+    #[test]
+    fn length_next_to_the_others() {
+        let group = ["好的", "我看下", "线上还有吗", "测试环境可以了", "行"];
+        assert_eq!(seen(&group, "", &[], &"字".repeat(61))[0].0, "IM9");
+        assert!(seen(&group, "", &[], &"字".repeat(60)).is_empty());
+        assert!(seen(&group[1..], "", &[], &"字".repeat(200)).is_empty());
+        let link = format!("看这个 https://example.com/{}", "a".repeat(200));
+        assert!(seen(&group, "", &[], &link).is_empty());
+        assert_eq!(
+            seen(&group, "", &[], "改好了\n\n先别切\n\n等我")[0].0,
+            "IM9"
+        );
+        let long = "字".repeat(80);
+        assert!(seen(&[long.as_str(); 5], "", &[], &"字".repeat(200)).is_empty());
+    }
+    #[test]
+    fn same_shape_again() {
+        let a = "@小陈 这边查过了导出的接口已经恢复，下午三点再看一次数据";
+        let b = "这边查过了登录失败是证书到期，换完证书就能正常登录";
+        let c = "@小王 这边查过了订单没有重复扣款，第二笔是昨天的那一单";
+        assert_eq!(seen(&[], "", &[a, b], c)[0].0, "IM10");
+        assert!(seen(&[], "", &[a], c).is_empty());
+        assert!(seen(&[], "", &["好的", "好的"], "好的").is_empty());
+        let shape =
+            |w: &str| format!("{w}今天已经发到测试环境\n\n正式环境还没有切换\n\n切之前告诉你");
+        let old = [shape("导出"), shape("登录")];
+        let old: Vec<&str> = old.iter().map(String::as_str).collect();
+        assert_eq!(
+            seen(&[], "", &old, &shape("支付").replace("告诉你", "群里说"))[0].0,
+            "IM10"
+        );
+    }
+    #[test]
+    fn items_are_not_dropped_to_pass() {
+        let old = "那改密码、换总钥匙、清旧门禁卡这几件，你那边还能做么？";
+        let found = seen(&[], old, &[], "那改密码和换总钥匙，你那边还能做么？");
+        assert_eq!(found, [("IM11", "比上一稿少了：清旧门禁卡".to_string())]);
+        let kept = "密码要改，总钥匙也换一把。\n旧门禁卡能顺手清掉么？";
+        assert!(seen(&[], old, &[], kept).is_empty());
+        assert!(seen(
+            &[],
+            "1. 导出接口\n2. 登录页面",
+            &[],
+            "导出接口和登录页面都好了"
+        )
+        .is_empty());
+        assert!(seen(&[], "", &[], "改密码和换总钥匙").is_empty());
     }
 }

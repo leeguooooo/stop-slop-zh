@@ -1048,6 +1048,9 @@ pub fn detect_context(
             for id in crate::chat::findings(context_data, &raw, msg_han) {
                 acc.push(id, &d.name, 1, clip(&raw, 48));
             }
+            for (id, what) in crate::chat::in_context(context_data, history, &raw) {
+                acc.push(id, &d.name, 1, what);
+            }
             let diagnostic = msg_han >= 120
                 && trace.find_iter(&message).take(3).count() == 3
                 && investigation.is_match(&message);
@@ -1160,7 +1163,7 @@ pub fn detect_context(
         false,
         Some("1.78"),
         Some("3.21"),
-        "能概括就概括；必须列全时改掉其中一项的句法；法规条目、配置清单不改",
+        "不要靠删事项过关；事项都要留时拆成两句或分行，或者改掉其中一项的句法；本来就能概括的才概括；法规条目、配置清单不改",
         Some("两轮同向，配对复测密集并列 AI 1.45 倍"),
     );
     mk(
@@ -1205,6 +1208,21 @@ pub fn detect_context(
                 "IM6","推测可能被改成定论","对照初稿逐项保留不确定性。没有新证据就恢复限定或只写观察结果，别在无关句子里补一个可能。"),
             ("IM7","回复超出原问题","先答当前问题。保留必要限制，把未被要求的字段清单、操作说明和排查流水移出群聊。"),
             ("IM8","有限观察推成绝对结论","区分没观察到和没发生。只写能确认的环节，无法确认的原因明确留空。"),
+            (
+                "IM9",
+                "比群里的人长出几倍",
+                "只留对方现在要做的那件，其余放文档。对方要完整说明时保留。",
+            ),
+            (
+                "IM10",
+                "和自己最近几条一个写法",
+                "整条重写，换个说法起头，按这次的事决定写几句。不要只换开头几个字。",
+            ),
+            (
+                "IM11",
+                "改稿丢了上一稿的事项",
+                "真要对方做的事补回来，拆成两句或分行。确实不需要了再删。",
+            ),
             (
                 "IM3",
                 "反复预告回复位置或时间",
