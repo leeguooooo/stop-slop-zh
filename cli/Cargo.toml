@@ -1,6 +1,6 @@
 [package]
 name = "stop-slop"
-version = "1.16.0"
+version = "1.17.0"
 edition = "2021"
 license = "MIT"
 description = "中文 AI 写作痕迹检测（stop-slop-zh 配套 CLI，只检测不改写）"
@@ -14,7 +14,7 @@ path = "src/main.rs"
 [dependencies]
 regex = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 
 [profile.release]
 opt-level = 3

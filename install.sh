@@ -4,6 +4,7 @@
 # 环境变量：
 #   STOP_SLOP_VERSION      指定版本，如 v1.0.0（默认最新）
 #   STOP_SLOP_INSTALL_DIR  安装目录（默认 $HOME/.local/bin）
+#   STOP_SLOP_HOOK=1       同时给 Claude Code 装发送前提醒（stop-slop hook install）
 set -eu
 
 REPO="leeguooooo/stop-slop-zh"
@@ -71,3 +72,6 @@ case ":$PATH:" in
   *":$INSTALL_DIR:"*) ;;
   *) say "提示：$INSTALL_DIR 不在 PATH 里，把这行加进 shell 配置：export PATH=\"$INSTALL_DIR:\$PATH\"" ;;
 esac
+if [ "${STOP_SLOP_HOOK:-}" = 1 ]; then
+  "$INSTALL_DIR/$BIN" hook install >&2 || say "发送前提醒没有装上，稍后可以运行：$BIN hook install"
+fi

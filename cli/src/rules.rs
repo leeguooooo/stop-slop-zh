@@ -684,7 +684,7 @@ pub fn signature(s: &str) -> (usize, bool, bool, usize) {
     )
 }
 
-/// 段内连续 n 句同构
+/// 三连同构的粗筛：只看句子指纹，给 candidates 找候选，由模型按判据精判。detect 用 parallel_runs。
 pub fn isomorphic_runs(para: &str, n: usize) -> Vec<Vec<String>> {
     let sents: Vec<String> = split_sentences(para)
         .into_iter()
@@ -701,6 +701,74 @@ pub fn isomorphic_runs(para: &str, n: usize) -> Vec<Vec<String>> {
         }
     }
     out
+}
+
+struct Sentence {
+    line: usize,
+    /// 「1.」「- 」开头的清单项
+    item: bool,
+    text: String,
+    han: Vec<char>,
+    clauses: usize,
+}
+
+/// 最长公共子序列的长度
+fn common(a: &[char], b: &[char]) -> usize {
+    let mut prev = vec![0usize; b.len() + 1];
+    for x in a {
+        let mut row = vec![0usize; b.len() + 1];
+        for (j, y) in b.iter().enumerate() {
+            row[j + 1] = if x == y {
+                prev[j] + 1
+            } else {
+                prev[j + 1].max(row[j])
+            };
+        }
+        prev = row;
+    }
+    prev[b.len()]
+}
+
+/// 两句是不是同一副骨架：分句数一样（≥2）、长度接近，而且四成以上的字按同样的顺序出现。
+/// 阈值在 HC3-Chinese 上定：人类 3.9% 的篇目超线，GPT-3.5 11.0%；只比逗号数和长度时是 30.1% 和 48.5%。
+fn parallel(a: &Sentence, b: &Sentence) -> bool {
+    let (short, long) = (a.han.len().min(b.han.len()), a.han.len().max(b.han.len()));
+    a.clauses >= 2
+        && a.clauses == b.clauses
+        && short >= 8
+        && short * 5 >= long * 3
+        // 清单各项本来就该并列写
+        && !(a.item && b.item)
+        && common(&a.han, &b.han) * 5 >= long * 2
+}
+
+/// 段内连续 n 句同构，返回（首句行号，各句）
+fn parallel_runs(para: &str, start: usize, n: usize) -> Vec<(usize, Vec<String>)> {
+    static ITEM: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let item = ITEM.get_or_init(|| {
+        Regex::new(r"^\s*(?:[-*+•·]\s|\d+[.)、．]|[（(]\d+[)）]|[①-⑳]|[一二三四五六七八九十]+、)")
+            .unwrap()
+    });
+    let mut sents = Vec::new();
+    for (i, l) in para.lines().enumerate() {
+        for (j, text) in split_sentences(l).into_iter().enumerate() {
+            sents.push(Sentence {
+                line: start + i,
+                item: j == 0 && item.is_match(l),
+                han: text.chars().filter(|c| crate::text::is_han(*c)).collect(),
+                clauses: text
+                    .split(['，', ',', '：', ':'])
+                    .filter(|c| !c.trim().is_empty())
+                    .count(),
+                text,
+            });
+        }
+    }
+    sents
+        .windows(n)
+        .filter(|w| w.windows(2).all(|p| parallel(&p[0], &p[1])))
+        .map(|w| (w[0].line, w.iter().map(|s| s.text.clone()).collect()))
+        .collect()
 }
 
 struct Acc {
@@ -927,11 +995,13 @@ pub fn detect_context(
                             sent_lens.push(n as f64);
                         }
                     }
-                    for run in isomorphic_runs(&b.text, 2) {
-                        acc.push("R13b", &d.name, b.start, clip(&run.join(" ／ "), 80));
+                    for (line, run) in parallel_runs(&b.text, b.start, 2) {
+                        let pair: Vec<_> = run.iter().map(|s| clip(s, 40)).collect();
+                        acc.push("R13b", &d.name, line, pair.join(" ／ "));
                     }
-                    for run in isomorphic_runs(&b.text, 3) {
-                        acc.push("R13c", &d.name, b.start, clip(&run.join(" ／ "), 100));
+                    for (line, run) in parallel_runs(&b.text, b.start, 3) {
+                        let run: Vec<_> = run.iter().map(|s| clip(s, 34)).collect();
+                        acc.push("R13c", &d.name, line, run.join(" ／ "));
                     }
                     for g in SYN_GROUPS {
                         let found: Vec<&str> =
@@ -1100,10 +1170,10 @@ pub fn detect_context(
         "相邻两句同构",
         acc.take("R13b"),
         true,
-        Some("4.81"),
-        Some("9.41"),
+        None,
+        None,
         "打散其中一句：合并、拆分、换语序；不删信息",
-        Some("粗筛口径，误报多；精判跑 candidates"),
+        Some("两句分句数一样、长度接近，四成以上的字按同样顺序出现；清单各项不算"),
     );
     mk(
         "R13c",
@@ -1112,8 +1182,8 @@ pub fn detect_context(
         "连续三句同构",
         acc.take("R13c"),
         true,
-        Some("0.41"),
-        Some("0.84"),
+        None,
+        None,
         "拆掉其中一句的骨架；刻意修辞、清单、叙事推进不改",
         Some("高度同构三连 AI 29.4% vs 人类 10.7%；精判跑 candidates"),
     );
@@ -1320,7 +1390,7 @@ pub fn count_in(src: &str, id: &str) -> usize {
 /// 复现：tests/hc3/run.py。
 pub fn hc3_ref(id: &str) -> Option<(f64, f64)> {
     Some(match id {
-        "R1" => (22.0, 12.3),
+        "R1" => (21.9, 12.2),
         "R2" => (4.9, 0.8),
         "R4" => (0.0, 0.0),
         "R6a" => (0.8, 0.3),
@@ -1340,9 +1410,9 @@ pub fn hc3_ref(id: &str) -> Option<(f64, f64)> {
         "R3" => (3.0, 7.8),
         "R2b" => (0.3, 0.1),
         "R12d" => (7.2, 2.2),
-        "R13a" => (32.0, 36.7),
-        "R13b" => (31.1, 51.0),
-        "R13c" => (5.5, 11.2),
+        "R13a" => (30.4, 36.4),
+        "R13b" => (3.9, 11.0),
+        "R13c" => (0.3, 2.3),
         "R14" => (12.7, 8.7),
         "F1" => (2.8, 0.4),
         "F2" => (18.8, 1.8),

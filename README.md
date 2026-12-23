@@ -133,6 +133,17 @@ stop-slop --version
 
 默认安装到 `~/.local/bin`。如果版本不对，运行 `command -v stop-slop` 检查路径。安装脚本支持 `STOP_SLOP_INSTALL_DIR` 和 `STOP_SLOP_VERSION`。其他平台可以在安装 Rust 并下载本仓库后，从仓库根目录运行 `cargo install --path cli --locked`。
 
+### 发送前提醒（可选，Claude Code）
+
+agent 有时没加载本 Skill 就把中文发出去了。装上这个钩子，它要往飞书或 GitHub 发中文、会话里又没加载过本 Skill 时，会被拦一次，提示先加载：
+
+```bash
+stop-slop hook install     # 改 ~/.claude/settings.json，原文件留一份备份
+stop-slop hook uninstall
+```
+
+安装时一起装：`curl -fsSL …/install.sh | STOP_SLOP_HOOK=1 sh`。每个会话最多拦一次。钩子只在本机看命令和会话记录，不联网。
+
 ### 试一下私聊检查
 
 从 v1.9.0 起，`--chat` 额外检查消息首行。每个文件放一条消息：
@@ -189,7 +200,7 @@ stop-slop candidates --shots shots.json
 
 ## 如何理解检测结果
 
-在 [HC3-Chinese 历史测试](tests/hc3/README.md) 中，v1.4.0 检测了至少 200 个汉字的回答。真人回答有 82.4% 至少一项超线，GPT-3.5 回答为 84.4%。不能据此判定作者身份，这组数字也没有衡量新版私聊规则的效果。
+在 [HC3-Chinese 历史测试](tests/hc3/README.md) 中，v1.17.0 检测了至少 200 个汉字的回答。真人回答有 76.2% 至少一项超线，GPT-3.5 回答为 73.2%。不能据此判定作者身份，这组数字也没有衡量新版私聊规则的效果。
 
 规则旁的证据标签区分外部统计、本项目观察和可读性建议。改稿有没有丢掉事实或改错语气，另看[保真回归用例](tests/README.md)。原稿缺数据时，别为了提高评分补造数字或亲身经历。
 
