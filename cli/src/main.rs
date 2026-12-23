@@ -3,6 +3,7 @@
 mod candidates;
 mod chat;
 mod guard;
+mod hook;
 mod report;
 mod rules;
 mod text;
@@ -19,12 +20,15 @@ const USAGE: &str = "stop-slop —— 中文 AI 写作痕迹检测（只检测�
   stop-slop candidates <文件> [--out 路径]
   stop-slop candidates --shots <shots.json|-> [--out 路径]
   stop-slop compare <改前> <改后> [--json] [--strict]
+  stop-slop hook install|uninstall
   stop-slop --version
 
 detect      分级报告：A 机械改 / B 建议改 / F 标点指纹 / C 只报告 / X 慎改 / H 人审
 candidates  抽语义层候选 JSON（rename / cohesion / colon / iso3），交给模型按判据填标签
 compare     改前改后各检测一遍，输出 Markdown 对比表；两边都是文件时另查结构保护
             （YAML / 代码 / 标题 / 链接 / 表格 / 显式 id），--strict 时不通过返回非零
+
+hook        Claude Code 发送前提醒：会话还没加载 stop-slop-zh 就要发中文时，拦一次提醒先加载
 
 --shots     口播模式：输入 JSON 数组 [{id, text}, ...]（'-' 读 stdin），
             每个镜头当一段正文检测，命中带 shot 字段；默认列出全部命中
@@ -254,6 +258,7 @@ fn run() -> Result<(), String> {
             }
             Ok(())
         }
+        "hook" => hook::run(&args[1..]),
         "candidates" => {
             let o = parse(&args[1..])?;
             let c = if let Some(src) = &o.shots {
@@ -474,6 +479,47 @@ mod tests {
             "依次尝试完整标签、主语言、en、首个非空值、默认名称。",
             "R13a",
         );
+    }
+
+    #[test]
+    fn r13_parallel_sentences() {
+        // 同一副骨架，只换了填进去的词
+        hit(
+            "它降低了部署的成本，提升了团队的效率。它缩短了交付的周期，提升了客户的信心。",
+            "R13b",
+        );
+        hit("如果你喜欢安静的环境，那么图书馆可能是更好的选择。如果你喜欢热闹的环境，那么咖啡馆可能是更好的选择。", "R13b");
+        // 换行分开的两句也比
+        hit(
+            "红队现在用的是旧版本，新的那版还没发\n蓝队现在用的是旧版本，新的那版明天发",
+            "R13b",
+        );
+        // 逗号数和长度碰巧一样
+        miss(
+            "后面都在这个群里说，别私聊，方便留记录。每做完一项回一句，带上时间，截图里别露出姓名",
+            "R13b",
+        );
+        miss(
+            "打印机我已经报修了，下午有人来。会议室的椅子还缺五把，得去仓库搬",
+            "R13b",
+        );
+        // 编号清单各项并列是正常写法
+        miss(
+            "今天要处理：\n1. 打印机，彩印和复印要先停\n2. 会议室，有 5 把椅子的坐垫要换\n3. 食堂",
+            "R13b",
+        );
+        miss(
+            "分工：\n1. 红队负责前半段的路线，明天交\n2. 蓝队负责后半段的路线，明天交",
+            "R13b",
+        );
+        hit("红队负责前半段的路线，今天要交。蓝队负责后半段的路线，今天要交。白队负责中间段的路线，今天要交。", "R13c");
+        let doc = crate::Doc::parse(
+            "t.md",
+            "先说别的事\n红队负责前半段的路线，明天交\n蓝队负责后半段的路线，明天交",
+        );
+        let r = crate::rules::detect(&[doc], 5);
+        let item = r.items.iter().find(|i| i.id == "R13b").unwrap();
+        assert_eq!(item.hits[0].line, 2);
     }
 
     #[test]
