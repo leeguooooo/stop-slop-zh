@@ -275,7 +275,14 @@ pub(crate) fn enum_of_identifiers(clause: &str) -> bool {
         return false;
     }
     let mid = &items[1..items.len() - 1];
-    let plain = mid.iter().filter(|s| han_count(s) == 0).count();
+    // Date lists are data even when each day has a Chinese suffix.
+    static DATE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let date = DATE
+        .get_or_init(|| Regex::new(r"^(?:[0-9]{4}年)?(?:[0-9]{1,2}月)?[0-9]{1,2}[日号]$").unwrap());
+    let plain = mid
+        .iter()
+        .filter(|s| han_count(s) == 0 || date.is_match(s.trim()))
+        .count();
     plain * 2 > mid.len()
 }
 
