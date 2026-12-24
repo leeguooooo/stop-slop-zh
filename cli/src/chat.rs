@@ -12,6 +12,9 @@ pub struct Context {
     pub others: Vec<String>,
     /// Same author and conversation only, oldest first.
     pub own: Vec<String>,
+    /// Scoped observations and current work supplied by the caller, not instructions.
+    pub sources: Vec<String>,
+    pub assignments: Vec<String>,
 }
 
 const HEDGES: &str = "大概|可能|估计|或许|我猜|预计|暂未核实|不能确定|尚不清楚|不清楚|不敢确定|无法确定|还不知道|推测|疑似|怀疑|也许|看起来|似乎|恐怕|倾向于|猜测|猜是|不排除|尚不确定|不确定|未确认|没确认|待确认|尚未证实|还不能确定|不能排除|暂时无法判断|无法确认|不一定|初步判断|应该是|有待核实|还没确认|尚未确认";
@@ -101,9 +104,62 @@ fn scope_creep(question: &str, draft: &str, n: usize) -> bool {
     field_tour || unrelated_guide || investigation
 }
 
+fn related(a: &str, b: &str) -> bool {
+    let left = pairs(a);
+    let right = pairs(b);
+    let n = left.intersection(&right).count();
+    n >= 5 && n * 3 >= left.len().min(right.len()) * 2
+}
+
+fn check_summary(ctx: &Context, draft: &str, hedge: &Regex, ids: &mut Vec<&'static str>) {
+    let limited = Regex::new(r"只[看查读]了?|从.{0,8}看|日志里|据反馈|还没查|没查库|库还没查|仅限|抽样|待核|没核实|无法判断|定不了|尚未").unwrap();
+    let scoped = |s: &str| hedge.is_match(s) || limited.is_match(s);
+    let claims: Vec<_> = draft
+        .split(['。', '！', '\n', '；', '?', '？'])
+        .filter(|s| !scoped(s) && !s.contains("是否") && !s.contains("更正"))
+        .collect();
+    let missing = ctx
+        .sources
+        .iter()
+        .chain(std::iter::once(&ctx.question))
+        .chain(ctx.others.iter().rev().take(20))
+        .any(|src| {
+            src.split('\n').any(|line| {
+                scoped(line)
+                    && claims
+                        .iter()
+                        .any(|claim| clauses(line).any(|part| related(part, claim)))
+            })
+        });
+    if missing {
+        ids.push("IM15");
+    }
+
+    let request =
+        Regex::new(r"麻烦|请.{0,5}(查|核对|确认|检查|处理)|帮忙|帮我|你来|你先|你再|再查一下")
+            .unwrap();
+    let exempt =
+        Regex::new(r"不用|不必|暂停|先别|不要|无需|已经|查完|查到|更正|补查|追加").unwrap();
+    let task = |s: &str| request.is_match(s) && !exempt.is_match(s);
+    let overlap = draft.split(['。', '！', '\n', '；']).any(|s| {
+        task(s)
+            && (ctx.assignments.iter().any(|a| related(a, body(s)))
+                || ctx
+                    .own
+                    .iter()
+                    .rev()
+                    .take(30)
+                    .any(|a| task(a) && related(body(a), body(s))))
+    });
+    if overlap {
+        ids.push("IM16");
+    }
+}
+
 pub fn findings(ctx: &Context, draft: &str, n: usize) -> Vec<&'static str> {
     let hedge = Regex::new(HEDGES).unwrap();
     let mut ids = Vec::new();
+    check_summary(ctx, draft, &hedge, &mut ids);
     if lost_qualifier(&ctx.previous, draft, &hedge) {
         ids.push("IM6");
     }
@@ -354,6 +410,25 @@ mod tests {
         assert!(check("", "未确认是否上线", "是否上线还要查").is_empty());
         assert!(check("", "网关可能没转发", "我猜，网关没转发").is_empty());
         assert!(check("", "客户端可能未提交", "客户端是否提交还没确认").is_empty());
+    }
+    #[test]
+    fn preserve_scope_and_check_pending_work() {
+        let ctx = Context {
+            sources: vec![
+                "日志里没有发现重复记录，库还没查".into(),
+                "可能是服务端缓存没有刷新".into(),
+            ],
+            assignments: vec!["核对本周出库明细".into()],
+            ..Context::default()
+        };
+        let hit = |text: &str, id: &str| findings(&ctx, text, 10).contains(&id);
+        assert!(hit("没有发现重复记录", "IM15"));
+        assert!(hit("服务端缓存没有刷新", "IM15"));
+        assert!(!hit("只查了日志，没有发现重复记录", "IM15"));
+        assert!(!hit("服务端缓存可能没有刷新", "IM15"));
+        assert!(hit("麻烦核对本周出库明细", "IM16"));
+        assert!(!hit("不用再核对本周出库明细", "IM16"));
+        assert!(!hit("麻烦看下下个月的排班", "IM16"));
     }
     #[test]
     fn only_narrow_questions() {
