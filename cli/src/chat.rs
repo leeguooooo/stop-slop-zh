@@ -186,15 +186,18 @@ fn listed(text: &str) -> Vec<String> {
 fn dropped(previous: &str, draft: &str) -> Vec<String> {
     let now = pairs(draft);
     let iso = Regex::new(r"(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])").unwrap();
-    let natural = Regex::new(r"(?:([0-9]{1,2})月)?([0-9]{1,2})[日号]").unwrap();
-    let mut month = None;
+    // Only inherit the month inside a contiguous list ending in 日 or 号.
+    let natural = Regex::new(
+        r"([0-9]{1,2})[ \t]*月[ \t]*((?:[0-9]{1,2}[ \t]*[日号]?[ \t]*(?:、|和|及|与|,|，)[ \t]*)*[0-9]{1,2})[ \t]*[日号]",
+    ).unwrap();
+    let day = Regex::new("[0-9]{1,2}").unwrap();
     let mut dates = HashSet::new();
     for cap in natural.captures_iter(draft) {
-        if let Some(m) = cap.get(1) {
-            month = Some(m.as_str().trim_start_matches('0'));
-        }
-        if let Some(m) = month {
-            dates.insert((m, cap[2].trim_start_matches('0').to_string()));
+        for part in day.find_iter(&cap[2]) {
+            dates.insert((
+                cap[1].trim_start_matches('0').to_owned(),
+                part.as_str().trim_start_matches('0').to_owned(),
+            ));
         }
     }
     listed(previous)
@@ -202,7 +205,7 @@ fn dropped(previous: &str, draft: &str) -> Vec<String> {
         .filter(|item| {
             if let Some(cap) = iso.captures(item) {
                 let normalized = (
-                    cap[1].trim_start_matches('0'),
+                    cap[1].trim_start_matches('0').to_owned(),
                     cap[2].trim_start_matches('0').to_string(),
                 );
                 return !draft.contains(&cap[0]) && !dates.contains(&normalized);
@@ -440,6 +443,23 @@ mod tests {
         assert!(dropped(old, "3月2号、18号和4月21号核对了吗").is_empty());
         assert_eq!(dropped(old, "3月2号、19号和4月21号核对了吗"), ["03-18"]);
     }
+    #[test]
+    fn shared_month_and_day_suffix() {
+        let old = "核对 03-02、03-14、03-20、03-21 这几天。";
+        for draft in [
+            "3 月 2、14、20、21 日的记录都核对了么？",
+            "03月02、14、20和21号",
+            "3月2号、14日、20号及21号",
+        ] {
+            assert!(seen(&[], old, &[], draft).is_empty(), "{draft}");
+        }
+        assert_eq!(dropped(old, "3 月 2、14、21 日"), ["03-20"]);
+        assert_eq!(dropped(old, "3月2、14日和4月20日，3月21日"), ["03-20"]);
+        assert_eq!(dropped(old, "3月2、14、21日。后来又提到20日"), ["03-20"]);
+        assert_eq!(dropped(old, "3月2、14、21日，另有20件"), ["03-20"]);
+        assert!(dropped("核对 03-02、03-14、04-20、04-21", "3月2、14日和4月20、21日").is_empty());
+    }
+
     #[test]
     fn items_are_not_dropped_to_pass() {
         let old = "那改密码、换总钥匙、清旧门禁卡这几件，你那边还能做么？";
