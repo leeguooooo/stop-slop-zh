@@ -113,11 +113,30 @@ fn related(a: &str, b: &str) -> bool {
 
 fn check_summary(ctx: &Context, draft: &str, hedge: &Regex, ids: &mut Vec<&'static str>) {
     let limited = Regex::new(r"只[看查读]了?|从.{0,8}看|日志里|据反馈|还没查|没查库|库还没查|仅限|抽样|待核|没核实|无法判断|定不了|尚未").unwrap();
-    let scoped = |s: &str| hedge.is_match(s) || limited.is_match(s);
+    let caution = Regex::new(r"按.{0,12}(?:处理|处置|应对)|未证实|未经核实|未核实|还不清楚|暂按|不能断定|不能认定|不能说|若是|如果|假设").unwrap();
+    let scoped = |s: &str| hedge.is_match(s) || limited.is_match(s) || caution.is_match(s);
+    let annotation = Regex::new(r"[（(][^（）()\n]{1,64}[）)]").unwrap();
+    let predicate =
+        Regex::new(r"([\p{Han}]{2})(?:已|已经|确实)?(泄露|丢失|失效|失败|中断|未生效)").unwrap();
+    let short_facts = |s: &str| {
+        let normalized = annotation
+            .replace_all(s, "")
+            .replace("漏了", "泄露")
+            .replace("泄漏", "泄露")
+            .replace("丢了", "丢失")
+            .replace("失灵了", "失效")
+            .replace("没生效", "未生效")
+            .replace("断了", "中断");
+        predicate
+            .captures_iter(&normalized)
+            .map(|cap| format!("{}{}", &cap[1], &cap[2]))
+            .collect::<HashSet<_>>()
+    };
     let claims: Vec<_> = draft
         .split(['。', '！', '\n', '；', '?', '？'])
         .filter(|s| !scoped(s) && !s.contains("是否") && !s.contains("更正"))
         .collect();
+    let assertions: HashSet<_> = claims.iter().flat_map(|s| short_facts(s)).collect();
     let missing = ctx
         .sources
         .iter()
@@ -126,9 +145,11 @@ fn check_summary(ctx: &Context, draft: &str, hedge: &Regex, ids: &mut Vec<&'stat
         .any(|src| {
             src.split('\n').any(|line| {
                 scoped(line)
-                    && claims
-                        .iter()
-                        .any(|claim| clauses(line).any(|part| related(part, claim)))
+                    && ((!assertions.is_empty()
+                        && !short_facts(&hedge.replace_all(line, "")).is_disjoint(&assertions))
+                        || claims
+                            .iter()
+                            .any(|claim| clauses(line).any(|part| related(part, claim))))
             })
         });
     if missing {
@@ -429,6 +450,19 @@ mod tests {
         assert!(hit("麻烦核对本周出库明细", "IM16"));
         assert!(!hit("不用再核对本周出库明细", "IM16"));
         assert!(!hit("麻烦看下下个月的排班", "IM16"));
+    }
+    #[test]
+    fn short_claims_keep_their_scope() {
+        let question = "文件丢失的可能性很大，暂时无法判断";
+        assert!(check(question, "", "那份文件（旧版）丢了").contains(&"IM15"));
+        for s in [
+            "文件可能丢了",
+            "先按文件丢失处理",
+            "证件丢了",
+            "文件有没有丢还不清楚",
+        ] {
+            assert!(!check(question, "", s).contains(&"IM15"), "{s}");
+        }
     }
     #[test]
     fn only_narrow_questions() {
