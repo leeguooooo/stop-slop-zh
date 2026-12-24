@@ -10,6 +10,8 @@ pub struct Context {
     pub previous: String,
     /// 群里其他人最近发的消息，不含本人和代发的。
     pub others: Vec<String>,
+    /// Same author and conversation only, oldest first.
+    pub own: Vec<String>,
 }
 
 const HEDGES: &str = "大概|可能|估计|或许|我猜|预计|暂未核实|不能确定|尚不清楚|不清楚|不敢确定|无法确定|还不知道|推测|疑似|怀疑|也许|看起来|似乎|恐怕|倾向于|猜测|猜是|不排除|尚不确定|不确定|未确认|没确认|待确认|尚未证实|还不能确定|不能排除|暂时无法判断|无法确认|不一定|初步判断|应该是|有待核实|还没确认|尚未确认";
@@ -183,18 +185,90 @@ fn listed(text: &str) -> Vec<String> {
 
 fn dropped(previous: &str, draft: &str) -> Vec<String> {
     let now = pairs(draft);
+    let iso = Regex::new(r"(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])").unwrap();
+    let natural = Regex::new(r"(?:([0-9]{1,2})月)?([0-9]{1,2})[日号]").unwrap();
+    let mut month = None;
+    let mut dates = HashSet::new();
+    for cap in natural.captures_iter(draft) {
+        if let Some(m) = cap.get(1) {
+            month = Some(m.as_str().trim_start_matches('0'));
+        }
+        if let Some(m) = month {
+            dates.insert((m, cap[2].trim_start_matches('0').to_string()));
+        }
+    }
     listed(previous)
         .into_iter()
         .filter(|item| {
+            if let Some(cap) = iso.captures(item) {
+                let normalized = (
+                    cap[1].trim_start_matches('0'),
+                    cap[2].trim_start_matches('0').to_string(),
+                );
+                return !draft.contains(&cap[0]) && !dates.contains(&normalized);
+            }
             let want = pairs(item);
             want.intersection(&now).count() * 2 < want.len()
         })
         .collect()
 }
 
+// A reaction alone is normal. Flag the transition into a work request, not the word.
+fn chat_register(draft: &str, own: &[String], found: &mut Vec<(&'static str, String)>) {
+    let msg = body(draft);
+    let reaction = Regex::new(
+        r"^(?:太好了|太棒了|真不错|太赞了|这下放心了|[^。！？\n]{1,16}[，,]这个好)[，,。！!\s]+",
+    )
+    .unwrap();
+    let task = Regex::new(r"你.{0,16}(?:查|改|看|发|处理|确认)|(?:接着|先|继续|麻烦).{0,12}(?:查|看|处理|确认)|包括.{0,60}[吗么？?]").unwrap();
+    if reaction
+        .find(msg)
+        .is_some_and(|m| task.is_match(&msg[m.end()..]))
+    {
+        found.push(("IM12", "评价后紧接工作追问或指派".into()));
+    }
+
+    let dates = Regex::new(r"(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])").unwrap();
+    if msg.contains(['？', '?', '吗', '么'])
+        && !msg.contains(['`', '/'])
+        && dates.find_iter(msg).take(3).count() == 3
+    {
+        found.push(("IM13", "追问里连续列出多个月日编号".into()));
+    }
+
+    let contact = Regex::new(r"(?:马上|立刻|及时|随时|直接|第一时间)(?:喊|叫|敲|找|联系|通知|告诉|跟|给|提醒)(?:我|我们)(?:说一声|反馈|发消息|一下|一声|说下)?$").unwrap();
+    let end = msg.trim_end_matches(|c: char| !c.is_alphanumeric());
+    let last = end
+        .rsplit(['。', '！', '？', '，', ',', '\n', '?', '!', '；'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    if contact.is_match(last)
+        && own
+            .iter()
+            .rev()
+            .take(30)
+            .filter(|s| body(s).contains(last))
+            .take(2)
+            .count()
+            == 2
+    {
+        found.push(("IM14", "本人前面至少两条已经用过相同的联系提醒".into()));
+    }
+}
+
 /// 和前后几条放在一起才看得出来的问题。history 是本人已发的，从旧到新。
 pub fn in_context(ctx: &Context, history: &[String], draft: &str) -> Vec<(&'static str, String)> {
     let mut found = Vec::new();
+    chat_register(
+        draft,
+        if ctx.own.is_empty() {
+            history
+        } else {
+            &ctx.own
+        },
+        &mut found,
+    );
     let others: Vec<&String> = ctx.others.iter().filter(|s| size(s) > 0).collect();
     if others.len() >= 5 {
         let (n, usual) = (
@@ -305,6 +379,30 @@ mod tests {
         in_context(&ctx, &own(history), new)
     }
     #[test]
+    fn register_depends_on_context() {
+        let hit = |draft: &str, id: &str| seen(&[], "", &[], draft).iter().any(|item| item.0 == id);
+        assert!(hit("@同事 太好了。你查过那批记录吗？", "IM12"));
+        assert!(hit("时间够用，这个好。那就你来改", "IM12"));
+        assert!(!hit("太好了！终于能一起吃饭了", "IM12"));
+        assert!(!hit("你查过那批记录吗？", "IM12"));
+        assert!(hit("有 03-02、03-08、03-21 三天的数据么", "IM13"));
+        assert!(!hit("三月2号、8号和21号有数据么", "IM13"));
+        assert!(!hit("归档日期 03-02、03-08、03-21", "IM13"));
+        let end = "打不开随时找我";
+        let ctx = Context {
+            own: vec![
+                format!("导出了，{end}。先别删原件"),
+                format!("再试一次，{end}"),
+            ],
+            ..Context::default()
+        };
+        assert!(in_context(&ctx, &[], &format!("文件已发，{end}。"))
+            .iter()
+            .any(|i| i.0 == "IM14"));
+        assert!(seen(&[], "", &[end], end).is_empty());
+        assert!(in_context(&ctx, &[], "文件已发").is_empty());
+    }
+    #[test]
     fn length_next_to_the_others() {
         let group = ["好的", "我看下", "线上还有吗", "测试环境可以了", "行"];
         assert_eq!(seen(&group, "", &[], &"字".repeat(61))[0].0, "IM9");
@@ -335,6 +433,12 @@ mod tests {
             seen(&[], "", &old, &shape("支付").replace("告诉你", "群里说"))[0].0,
             "IM10"
         );
+    }
+    #[test]
+    fn dates_survive_conversational_edits() {
+        let old = "核对 03-02、03-18、04-21 这三天吗？";
+        assert!(dropped(old, "3月2号、18号和4月21号核对了吗").is_empty());
+        assert_eq!(dropped(old, "3月2号、19号和4月21号核对了吗"), ["03-18"]);
     }
     #[test]
     fn items_are_not_dropped_to_pass() {
