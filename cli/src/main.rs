@@ -245,7 +245,10 @@ fn run() -> Result<(), String> {
                     );
                 };
                 let docs = load(target)?;
-                if docs.len() != 1 && (!context.previous.is_empty() || !context.question.is_empty())
+                if docs.len() != 1
+                    && (context.audience.is_some()
+                        || !context.previous.is_empty()
+                        || !context.question.is_empty())
                 {
                     return Err("带上下文时每次只检查一条回复".into());
                 }

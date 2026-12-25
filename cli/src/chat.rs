@@ -3,9 +3,17 @@ use regex::Regex;
 use serde::Deserialize;
 use std::collections::HashSet;
 
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Audience {
+    Report,
+    Message,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Context {
+    pub audience: Option<Audience>,
     pub question: String,
     pub previous: String,
     /// 群里其他人最近发的消息，不含本人和代发的。
@@ -177,10 +185,49 @@ fn check_summary(ctx: &Context, draft: &str, hedge: &Regex, ids: &mut Vec<&'stat
     }
 }
 
+fn check_audience(ctx: &Context, draft: &str, ids: &mut Vec<&'static str>) {
+    let q = ctx.question.trim();
+    if q.is_empty() || draft.is_empty() {
+        return;
+    }
+    let status = Regex::new(r"进度|好了吗|好了么|处理完|做完|完成了|提交|合并|部署|上线|发布|发了没|弄完|改完|到哪|怎么样了|有结果|有进展").unwrap();
+    let detail = Regex::new(r"详细|具体|清单|逐项|逐条|列出|经过|复盘|交接|操作步骤|如何|怎么(?:用|做|测|验|登|操作|复现|部署|发布)|验证过程|测试报告|验收|教程|手把手").unwrap();
+    if !status.is_match(q) || detail.is_match(q) {
+        return;
+    }
+    match ctx.audience {
+        Some(Audience::Report) => {
+            let list = Regex::new(r"^\s*(?:[-+*•]\s+|\d+[.、)]\s*)").unwrap();
+            let bullets = draft.lines().filter(|line| list.is_match(line)).count();
+            let sections = draft
+                .lines()
+                .filter(|line| {
+                    let l = line.trim();
+                    l.starts_with('#')
+                        || (l.starts_with("**") && l.ends_with("**") && l.chars().count() <= 20)
+                })
+                .count();
+            if (bullets >= 5 && sections >= 2) || bullets >= 8 {
+                ids.push("IM17");
+            }
+        }
+        Some(Audience::Message) | None => {
+            let steps = Regex::new(r"先点|再点|点击|点开|打开|输入|扫码|扫描|勾选|选择|填入|输错|试下|试一下|试试|测下|测一下|登下|跑一遍|操作一次").unwrap();
+            let actions = steps.find_iter(draft).count();
+            let asks = Regex::new(r"你.{0,12}(?:试|测|点|登)|帮忙|麻烦|试下|试试|测下|登下|跑一遍")
+                .unwrap();
+            if actions >= 3 && asks.is_match(draft) {
+                ids.push("IM18");
+            }
+        }
+    }
+}
+
 pub fn findings(ctx: &Context, draft: &str, n: usize) -> Vec<&'static str> {
     let hedge = Regex::new(HEDGES).unwrap();
     let mut ids = Vec::new();
     check_summary(ctx, draft, &hedge, &mut ids);
+    check_audience(ctx, draft, &mut ids);
     if lost_qualifier(&ctx.previous, draft, &hedge) {
         ids.push("IM6");
     }
@@ -463,6 +510,31 @@ mod tests {
         ] {
             assert!(!check(question, "", s).contains(&"IM15"), "{s}");
         }
+    }
+    #[test]
+    fn audience_matters() {
+        let list = "已提交\n**修改内容**\n- 配置\n- 目录\n- 页面\n**验证**\n- 标题\n- 页脚";
+        let tutorial = "改完了，你打开设置，点击同步，再点确认试下";
+        let hit = |q: &str, s: &str, audience| {
+            let mut ids = vec![];
+            check_audience(
+                &Context {
+                    question: q.into(),
+                    audience,
+                    ..Context::default()
+                },
+                s,
+                &mut ids,
+            );
+            ids
+        };
+        assert_eq!(hit("提交没", list, Some(Audience::Report)), ["IM17"]);
+        assert!(hit("提交没", list, Some(Audience::Message)).is_empty());
+        assert!(hit("提交没，列出验证清单", list, Some(Audience::Report)).is_empty());
+        assert_eq!(hit("改完了吗", tutorial, None), ["IM18"]);
+        assert!(hit("改完了吗，怎么验", tutorial, None).is_empty());
+        assert!(hit("改完了吗", "改完了，线上还没发", None).is_empty());
+        assert!(hit("", tutorial, None).is_empty());
     }
     #[test]
     fn only_narrow_questions() {
