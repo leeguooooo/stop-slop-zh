@@ -190,6 +190,19 @@ fn check_audience(ctx: &Context, draft: &str, ids: &mut Vec<&'static str>) {
     if q.is_empty() || draft.is_empty() {
         return;
     }
+    // A request for notice and a plain confirmation are both normal on their own.
+    if !matches!(ctx.audience, Some(Audience::Report))
+        && !q.contains(['?', '？'])
+        && Regex::new(r"等你通知|等你消息|(?:定了|定好|确定后|定下来|好了).{0,8}(?:通知我|叫我|跟我说|告诉我)")
+            .unwrap()
+            .is_match(q)
+        && !Regex::new(r"不等|不用|别等|无需|再确认|能不能|现在就|马上就").unwrap().is_match(q)
+        && Regex::new(r"(?:我|定了|好了|到时).{0,8}(?:通知你|叫你|跟你说|告诉你)").unwrap().is_match(draft)
+        && clauses(draft).any(|s| matches!(s, "先等着" | "先别动" | "先别发" | "先别提交" | "先别印" | "先别发布" | "先别操作" | "先别发版"))
+        && !Regex::new(r"风险|泄露|泄漏|不安全|有误|出错|因为|还没|变更|有问题|错了").unwrap().is_match(draft)
+    {
+        ids.push("IM19");
+    }
     let status = Regex::new(r"进度|好了吗|好了么|处理完|做完|完成了|提交|合并|部署|上线|发布|发了没|弄完|改完|到哪|怎么样了|有结果|有进展").unwrap();
     let detail = Regex::new(r"详细|具体|清单|逐项|逐条|列出|经过|复盘|交接|操作步骤|如何|怎么(?:用|做|测|验|登|操作|复现|部署|发布)|验证过程|测试报告|验收|教程|手把手").unwrap();
     if !status.is_match(q) || detail.is_match(q) {
@@ -511,6 +524,49 @@ mod tests {
             assert!(!check(question, "", s).contains(&"IM15"), "{s}");
         }
     }
+    #[test]
+    fn already_waiting() {
+        let q = "我等你通知，时间定了叫我就行";
+        let reply = "定了我叫你，先别印。样张给我一份";
+        let hit = |q: &str, s: &str, audience| {
+            let mut ids = vec![];
+            check_audience(
+                &Context {
+                    question: q.into(),
+                    audience,
+                    ..Context::default()
+                },
+                s,
+                &mut ids,
+            );
+            ids.contains(&"IM19")
+        };
+        assert!(hit(q, reply, None));
+        assert!(hit(
+            "定好通知我",
+            "到时通知你，先别提交",
+            Some(Audience::Message)
+        ));
+        assert!(!hit(q, reply, Some(Audience::Report)));
+        for other in [
+            "",
+            "不等你通知了",
+            "我等你通知？",
+            "我现在就送印",
+            "定了叫我，再确认下",
+        ] {
+            assert!(!hit(other, reply, None));
+        }
+        for draft in [
+            "定了我叫你",
+            "样张给我一份",
+            "先别印，定了我叫你，页码错了",
+            "定了叫你，先别印旧版",
+        ] {
+            assert!(!hit(q, draft, None));
+        }
+    }
+
     #[test]
     fn audience_matters() {
         let list = "已提交\n**修改内容**\n- 配置\n- 目录\n- 页面\n**验证**\n- 标题\n- 页脚";
