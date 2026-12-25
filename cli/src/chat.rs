@@ -15,6 +15,8 @@ pub enum Audience {
 pub struct Context {
     pub audience: Option<Audience>,
     pub question: String,
+    /// Each group gives alternative literal spellings for one required detail.
+    pub required_terms: Vec<Vec<String>>,
     pub previous: String,
     /// 群里其他人最近发的消息，不含本人和代发的。
     pub others: Vec<String>,
@@ -397,6 +399,26 @@ fn chat_register(draft: &str, own: &[String], found: &mut Vec<(&'static str, Str
     }
 }
 
+// Only infer a lost replacement from a positive commitment to deliver.
+// Generic words like “生成” may refer to something else the recipient supplies.
+fn lost_replacement(old: &str, draft: &str) -> bool {
+    if old.is_empty() {
+        return false;
+    }
+    let promise = Regex::new(r"(?:我们?(?:会|来|再|先)?|先)?(?:换|更换|重新做|重新生成)(?:成)?(?:一?[份个套张条把支批件版])?新").unwrap();
+    let delivery = Regex::new(r"(?:加密|发给你|发你|给你|寄给|寄出|送到|交给|交付)").unwrap();
+    let retained = Regex::new(r"新|更换|替换|重做|重签|另做|另开|再做一份|轮换").unwrap();
+    let uncertain =
+        Regex::new(r"不|没|别|是否|可以吗|如果|要是|可能|建议|想问|商量|吗|么|[?？]").unwrap();
+    old.split(['。', '！', '；', ';', '\n']).any(|s| {
+        !uncertain.is_match(s)
+            && promise
+                .find(s)
+                .is_some_and(|m| delivery.is_match(&s[m.end()..]))
+    }) && delivery.is_match(draft)
+        && !retained.is_match(draft)
+}
+
 /// 和前后几条放在一起才看得出来的问题。history 是本人已发的，从旧到新。
 pub fn in_context(ctx: &Context, history: &[String], draft: &str) -> Vec<(&'static str, String)> {
     let mut found = Vec::new();
@@ -452,6 +474,14 @@ pub fn in_context(ctx: &Context, history: &[String], draft: &str) -> Vec<(&'stat
         }
     }
 
+    for (index, group) in ctx.required_terms.iter().enumerate() {
+        if !group.iter().any(|term| draft.contains(term.trim())) {
+            found.push(("IM11", format!("未找到第 {} 组必要说法", index + 1)));
+        }
+    }
+    if lost_replacement(&ctx.previous, draft) {
+        found.push(("IM11", "原稿说要换新，改稿可能只留了交付方式".into()));
+    }
     let lost = dropped(&ctx.previous, draft);
     if !lost.is_empty() {
         found.push(("IM11", format!("比上一稿少了：{}", lost.join("、"))));
@@ -695,6 +725,36 @@ mod tests {
         assert_eq!(dropped(old, "3月2、14、21日。后来又提到20日"), ["03-20"]);
         assert_eq!(dropped(old, "3月2、14、21日，另有20件"), ["03-20"]);
         assert!(dropped("核对 03-02、03-14、04-20、04-21", "3月2、14日和4月20、21日").is_empty());
+    }
+
+    #[test]
+    fn required_alternatives() {
+        let ctx: Context =
+            serde_json::from_str(r#"{"required_terms":[["新样张","新版样张"],["盖章","盖好章"]]}"#)
+                .unwrap();
+        assert!(in_context(&ctx, &[], "新版样张盖好章了").is_empty());
+        assert_eq!(
+            in_context(&ctx, &[], "样张盖章了"),
+            [("IM11", "未找到第 1 组必要说法".into())]
+        );
+        assert_eq!(in_context(&ctx, &[], "寄出了").len(), 2);
+    }
+
+    #[test]
+    fn preserve_replacement_before_delivery() {
+        assert!(lost_replacement("我换一份新的，加密后发给你", "加密后发你"));
+        assert!(!lost_replacement("要我换个新的寄给你吗？", "我寄给你"));
+        let old = "样张我会换一份新的加密给你，你把地址发我";
+        assert!(lost_replacement(old, "你发下地址，我加密完给你"));
+        assert!(lost_replacement("我换个新的寄给你", "我寄给你"));
+        for kept in ["新那份我加密发你", "我更换后寄给你", "我重新做一份交给你"]
+        {
+            assert!(!lost_replacement(old, kept));
+        }
+        for other in ["不用换新的，直接寄给你", "换新的么？", "我会加密发你", ""]
+        {
+            assert!(!lost_replacement(other, "我加密给你"));
+        }
     }
 
     #[test]

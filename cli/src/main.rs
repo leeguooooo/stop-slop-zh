@@ -204,8 +204,16 @@ fn run() -> Result<(), String> {
                 if src == "-" && opts.windows(2).any(|pair| pair == ["--history", "-"]) {
                     return Err("--context 和 --history 不能同时读 stdin".into());
                 }
-                serde_json::from_str::<chat::Context>(&read_input(&src)?)
-                    .map_err(|_| "上下文应为包含可选 question、previous 字符串的 JSON 对象")?
+                let ctx = serde_json::from_str::<chat::Context>(&read_input(&src)?)
+                    .map_err(|_| "请检查上下文 JSON 对象的字段名和字段类型")?;
+                if ctx
+                    .required_terms
+                    .iter()
+                    .any(|g| g.is_empty() || g.iter().any(|s| s.trim().is_empty()))
+                {
+                    return Err("required_terms 每组至少提供一种说法，不能留空".into());
+                }
+                ctx
             } else {
                 chat::Context::default()
             };
@@ -247,6 +255,7 @@ fn run() -> Result<(), String> {
                 let docs = load(target)?;
                 if docs.len() != 1
                     && (context.audience.is_some()
+                        || !context.required_terms.is_empty()
                         || !context.previous.is_empty()
                         || !context.question.is_empty())
                 {
