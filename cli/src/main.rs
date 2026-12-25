@@ -4,6 +4,7 @@ mod candidates;
 mod chat;
 mod guard;
 mod hook;
+mod prefs;
 mod report;
 mod rules;
 mod text;
@@ -21,6 +22,7 @@ const USAGE: &str = "stop-slop —— 中文 AI 写作痕迹检测（只检测�
   stop-slop candidates --shots <shots.json|-> [--out 路径]
   stop-slop compare <改前> <改后> [--json] [--strict]
   stop-slop hook install|uninstall
+  stop-slop prefs check (--hook | --transcript 会话记录 | --session 会话ID) [--text 正文] <偏好文件>...
   stop-slop --version
 
 detect      分级报告：A 机械改 / B 建议改 / F 标点指纹 / C 只报告 / X 慎改 / H 人审
@@ -29,6 +31,9 @@ compare     改前改后各检测一遍，输出 Markdown 对比表；两边都�
             （YAML / 代码 / 标题 / 链接 / 表格 / 显式 id），--strict 时不通过返回非零
 
 hook        Claude Code 发送前提醒：会话还没加载 stop-slop-zh 就要发中文时，拦一次提醒先加载
+
+prefs       给发送钩子用：当前版本的偏好是不是还在 Claude Code 会话的上下文里。
+            退出码 0 读过、1 没读过或文件变了、2 判断不了，后两种都不要放行
 
 --shots     口播模式：输入 JSON 数组 [{id, text}, ...]（'-' 读 stdin），
             每个镜头当一段正文检测，命中带 shot 字段；默认列出全部命中
@@ -271,6 +276,12 @@ fn run() -> Result<(), String> {
             Ok(())
         }
         "hook" => hook::run(&args[1..]),
+        "prefs" => {
+            if !prefs::run(&args[1..])? {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
         "candidates" => {
             let o = parse(&args[1..])?;
             let c = if let Some(src) = &o.shots {
