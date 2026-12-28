@@ -187,6 +187,79 @@ fn check_summary(ctx: &Context, draft: &str, hedge: &Regex, ids: &mut Vec<&'stat
     }
 }
 
+// Require both a reader signal and evidence of a different task in the reply.
+fn check_turn(ctx: &Context, draft: &str, ids: &mut Vec<&'static str>) {
+    let q = ctx.question.trim();
+    if q.is_empty() || matches!(ctx.audience, Some(Audience::Report)) {
+        return;
+    }
+    let has = |s: &str, re: &str| Regex::new(re).unwrap().is_match(s);
+    if has(
+        q,
+        "交接|完整步骤|详细|具体怎么|逐项|列出|怎么操作|操作流程|怎么配合|怎么安排|需要我做什么",
+    ) {
+        return;
+    }
+    // A blocker and a request for help are legitimate. Watch for assigning the whole job back.
+    if has(q, "能不能|可以.{0,60}[吗么？?]|能帮|帮我|麻烦你|你来")
+        && has(draft, "得你|只能你|你来负责|你自己|你那边来|需要你来")
+        && has(
+            draft,
+            "登不上|进不去|没权限|没有权限|做不了|办不了|没法|无法|开不了",
+        )
+        && Regex::new(r"先[\p{Han}]|再[\p{Han}]|不用|直接|发本人|逐个|分别|记得|等.{1,12}再")
+            .unwrap()
+            .find_iter(draft)
+            .take(3)
+            .count()
+            == 3
+    {
+        ids.push("IM20");
+    }
+    if has(
+        q,
+        "发了|发过|上线|部署|版本|发布|怎么还是|怎么现在|更新了|生效",
+    ) && !has(
+        q,
+        "变更|改动|改了什么|改了啥|怎么发|怎么上|哪些功能|发版步骤|迁移",
+    ) && has(
+        draft,
+        "改了什么|改动如下|这[次版]改了|功能说明|变更内容|更新内容|主要改动",
+    ) && has(draft, "分支|提交|合并|迁移|回滚|发布步骤|部署步骤")
+    {
+        ids.push("IM21");
+    }
+    if q.chars().count() <= 120
+        && has(q, "[?？吗么]|是不是|对不对")
+        && has(q, "少|差|漏|缺|几个|[0-9一二三四五六七八九十]个|哪个|哪项")
+        && !has(
+            q,
+            "先|急|顺序|安排|优先|进度|什么时候|还有什么|还差|还缺|剩下",
+        )
+        && has(
+            draft,
+            "不急|最后.{0,6}就行|回头再|排后面|先不[做弄加]|晚点再",
+        )
+        && has(draft, "还差|还缺|剩下|还剩|另外.{0,8}没")
+    {
+        ids.push("IM22");
+    }
+    if has(q, "就行|就好|加到|加进|补上|处理下|改下|改一下|帮我改")
+        && !has(
+            q,
+            "验收|附件|下载|怎么测|测试结果|编译|版本号|提交号|我来试|我来测|我来验",
+        )
+        && has(draft, "基于|提交号|[a-f0-9]{7,12}|第.{1,4}节")
+        && has(draft, "测试|用例|编译|跑了|没跑|没验")
+        && has(
+            draft,
+            "你.{0,6}(?:点|试|测|下载|验证)|帮忙.{0,8}(?:试|测|验证)|试试能不能|点下能不能",
+        )
+    {
+        ids.push("IM23");
+    }
+}
+
 fn check_audience(ctx: &Context, draft: &str, ids: &mut Vec<&'static str>) {
     let q = ctx.question.trim();
     if q.is_empty() || draft.is_empty() {
@@ -242,6 +315,7 @@ pub fn findings(ctx: &Context, draft: &str, n: usize) -> Vec<&'static str> {
     let hedge = Regex::new(HEDGES).unwrap();
     let mut ids = Vec::new();
     check_summary(ctx, draft, &hedge, &mut ids);
+    check_turn(ctx, draft, &mut ids);
     check_audience(ctx, draft, &mut ids);
     if lost_qualifier(&ctx.previous, draft, &hedge) {
         ids.push("IM6");
@@ -660,6 +734,56 @@ mod tests {
             "定了叫你，先别印旧版",
         ] {
             assert!(!hit(q, draft, None));
+        }
+    }
+
+    #[test]
+    fn distinguish_question_from_handoff() {
+        let cases = [
+            (
+                "IM20",
+                "可以帮我开通账号么",
+                "得你来开，我没权限。先填表，再提交，直接把结果发过去",
+                "我没权限，能帮我开下么",
+            ),
+            (
+                "IM21",
+                "预览发了么？",
+                "发了，分支里有两个提交。改了什么：增加头像",
+                "发了，我查下为什么还是旧版",
+            ),
+            (
+                "IM22",
+                "少了一个入口吗？",
+                "少一个，不急，最后做就行。首页还差两项",
+                "对，预览少了搜索",
+            ),
+            (
+                "IM23",
+                "把这行加进去就好",
+                "加了，见第二节，没编译。你点下能不能打开",
+                "加好了，见第二节，还没编译",
+            ),
+        ];
+        for (id, q, long, short) in cases {
+            let hit = |q: &str, d: &str, audience| {
+                let mut ids = vec![];
+                check_turn(
+                    &Context {
+                        question: q.into(),
+                        audience,
+                        ..Context::default()
+                    },
+                    d,
+                    &mut ids,
+                );
+                ids.contains(&id)
+            };
+            assert!(hit(q, long, Some(Audience::Message)), "{id}");
+            assert!(!hit("", long, None));
+            assert!(!hit(q, short, None));
+            assert!(!hit(q, long, Some(Audience::Report)));
+            assert!(!hit(&format!("{q} 请列出交接步骤"), long, None));
         }
     }
 
