@@ -261,6 +261,38 @@ pub fn findings(ctx: &Context, draft: &str, n: usize) -> Vec<&'static str> {
     ids
 }
 
+/// 单独拿哪一行出来也会命中，就是哪一行（从 1 数）。说的是整条时没有行号。
+pub fn line_of(
+    ctx: &Context,
+    history: &[String],
+    draft: &str,
+    id: &str,
+    what: Option<&str>,
+) -> Option<usize> {
+    if !matches!(
+        id,
+        "IM6" | "IM8" | "IM10" | "IM12" | "IM13" | "IM14" | "IM15" | "IM16"
+    ) {
+        return None;
+    }
+    let hits = |line: &str| match what {
+        None => findings(ctx, line, crate::text::han_count(line)).contains(&id),
+        Some(w) => in_context(ctx, history, line)
+            .iter()
+            .any(|(i, x)| *i == id && x == w),
+    };
+    let mut lines = draft
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty() && hits(l))
+        .map(|(i, _)| i + 1);
+    if id == "IM14" || what.is_some_and(|w| w.ends_with("结尾")) {
+        lines.last()
+    } else {
+        lines.next()
+    }
+}
+
 /// 链接不算写法，也不算字数。后面直接接中文时，中文留下。
 fn without_links(text: &str) -> String {
     Regex::new(r"https?://[^\s\p{Han}，。；！？、）】」]+")
@@ -505,6 +537,27 @@ pub fn in_context(ctx: &Context, history: &[String], draft: &str) -> Vec<(&'stat
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hits_name_their_own_line() {
+        let ctx = Context {
+            sources: vec!["可能是服务端缓存没有刷新".into()],
+            ..Context::default()
+        };
+        let draft = "哈哈\n\n先看下这个\n服务端缓存没有刷新";
+        assert_eq!(line_of(&ctx, &[], draft, "IM15", None), Some(4));
+        assert_eq!(line_of(&ctx, &[], draft, "IM7", None), None);
+        let old = vec![
+            "这个接口今天已经改好了，你们可以重新试一次，弄好了群里说".to_string(),
+            "后台那边的配置也已经补上了，刷新页面就能看到，弄好了群里说".to_string(),
+        ];
+        let new = "刚才那两个地址都换掉了\n旧的先留到周五再删，免得有人还在用，弄好了群里说";
+        let found = in_context(&Context::default(), &old, new);
+        assert_eq!(found[0].0, "IM10");
+        assert_eq!(
+            line_of(&Context::default(), &old, new, "IM10", Some(&found[0].1)),
+            Some(2)
+        );
+    }
     fn check(q: &str, old: &str, new: &str) -> Vec<&'static str> {
         findings(
             &Context {

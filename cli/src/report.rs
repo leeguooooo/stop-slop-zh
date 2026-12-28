@@ -98,7 +98,11 @@ pub fn text(r: &Report) -> String {
                 }
             }
             for h in &i.hits {
-                let _ = writeln!(o, "    · {}:{}  {}", h.file, h.line, h.excerpt);
+                if h.whole {
+                    let _ = writeln!(o, "    · {}（整条）  {}", h.file, h.excerpt);
+                } else {
+                    let _ = writeln!(o, "    · {}:{}  {}", h.file, h.line, h.excerpt);
+                }
             }
             if i.count > i.hits.len() {
                 let _ = writeln!(
