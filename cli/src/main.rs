@@ -22,6 +22,7 @@ const USAGE: &str = "stop-slop —— 中文 AI 写作痕迹检测（只检测�
   stop-slop candidates --shots <shots.json|-> [--out 路径]
   stop-slop compare <改前> <改后> [--json] [--strict]
   stop-slop hook install|uninstall
+  stop-slop brief <本轮问题文件|->   起草前给一条提示，不回显原话
   stop-slop prefs check (--hook | --transcript 会话记录 | --session 会话ID) [--text 正文] <偏好文件>...
   stop-slop --version
 
@@ -194,6 +195,13 @@ fn run() -> Result<(), String> {
         }
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
+            Ok(())
+        }
+        "brief" => {
+            if args.len() != 2 {
+                return Err("用法：stop-slop brief <本轮问题文件|->".into());
+            }
+            println!("{}", chat::brief(&read_input(&args[1])?));
             Ok(())
         }
         "detect" => {

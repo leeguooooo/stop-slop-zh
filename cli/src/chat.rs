@@ -187,6 +187,35 @@ fn check_summary(ctx: &Context, draft: &str, hedge: &Regex, ids: &mut Vec<&'stat
     }
 }
 
+fn asks_for_steps(q: &str) -> bool {
+    Regex::new("交接|完整步骤|详细|具体怎么|逐项|列出|怎么操作|操作流程|怎么配合|怎么安排|需要我做什么|我来接手|我接着做").unwrap().is_match(q)
+}
+
+fn asks_for_help(q: &str) -> bool {
+    Regex::new("能不能|可以.{0,60}[吗么？?]|能帮|帮我|麻烦你|你来")
+        .unwrap()
+        .is_match(q)
+}
+
+fn single_change(q: &str) -> bool {
+    Regex::new("就行|就好|加到|加进|补上|处理下|改下|改一下|帮我改").unwrap().is_match(q)
+        && !Regex::new("验收|附件|下载|怎么测|测试结果|编译|版本号|提交号|我来试|我来测|我来验|基于哪|哪个提交|哪一版|测了什么|测到哪|验证范围").unwrap().is_match(q)
+}
+
+/// Give the writer a small, fixed prompt. Never echo the incoming message.
+pub fn brief(question: &str) -> &'static str {
+    let q = question.trim();
+    if asks_for_steps(q) {
+        "对方要接手。写清接手需要的步骤、版本和限制，别为了简短漏项。"
+    } else if asks_for_help(q) {
+        "先答能做哪部分。卡住只说直接原因一次，确实需要对方时只问缺的那一步。别把整件事原样问回去，别替本人承诺。"
+    } else if single_change(q) {
+        "先说改在了哪里、是否生效。保留影响使用的未验项。除非对方要据此操作，不附内部编号、文档目录和逐项测试记录。"
+    } else {
+        "连读这轮追问，逐项直答。保留已知事实、风险和必要分工，不确定的别写成定论。"
+    }
+}
+
 // Require both a reader signal and evidence of a different task in the reply.
 fn check_turn(ctx: &Context, draft: &str, ids: &mut Vec<&'static str>) {
     let q = ctx.question.trim();
@@ -194,14 +223,11 @@ fn check_turn(ctx: &Context, draft: &str, ids: &mut Vec<&'static str>) {
         return;
     }
     let has = |s: &str, re: &str| Regex::new(re).unwrap().is_match(s);
-    if has(
-        q,
-        "交接|完整步骤|详细|具体怎么|逐项|列出|怎么操作|操作流程|怎么配合|怎么安排|需要我做什么",
-    ) {
+    if asks_for_steps(q) {
         return;
     }
     // A blocker and a request for help are legitimate. Watch for assigning the whole job back.
-    if has(q, "能不能|可以.{0,60}[吗么？?]|能帮|帮我|麻烦你|你来")
+    if asks_for_help(q)
         && has(draft, "得你|只能你|你来负责|你自己|你那边来|需要你来")
         && has(
             draft,
@@ -215,6 +241,27 @@ fn check_turn(ctx: &Context, draft: &str, ids: &mut Vec<&'static str>) {
             == 3
     {
         ids.push("IM20");
+    } else if asks_for_help(q)
+        && has(
+            draft,
+            "没登上|登不上|没权限|没有权限|进不去|没法|无法|还没拿到|没开通|没登录|打不开",
+        )
+    {
+        // Require the same action in the refusal and the counter-request.
+        let action = Regex::new(r"([\p{Han}]{2})(?:不了|不成)").unwrap();
+        let ask = Regex::new("你(?:能不能|能|可以|方便|来|帮忙|帮我)").unwrap();
+        if action.captures_iter(draft).any(|cap| {
+            let rest = &draft[cap.get(0).unwrap().end()..];
+            ask.find(rest).is_some_and(|m| {
+                rest[m.end()..]
+                    .chars()
+                    .take(10)
+                    .collect::<String>()
+                    .contains(&cap[1])
+            })
+        }) {
+            ids.push("IM24");
+        }
     }
     if has(
         q,
@@ -244,11 +291,7 @@ fn check_turn(ctx: &Context, draft: &str, ids: &mut Vec<&'static str>) {
     {
         ids.push("IM22");
     }
-    if has(q, "就行|就好|加到|加进|补上|处理下|改下|改一下|帮我改")
-        && !has(
-            q,
-            "验收|附件|下载|怎么测|测试结果|编译|版本号|提交号|我来试|我来测|我来验",
-        )
+    if single_change(q)
         && has(draft, "基于|提交号|[a-f0-9]{7,12}|第.{1,4}节")
         && has(draft, "测试|用例|编译|跑了|没跑|没验")
         && has(
@@ -257,6 +300,18 @@ fn check_turn(ctx: &Context, draft: &str, ids: &mut Vec<&'static str>) {
         )
     {
         ids.push("IM23");
+    } else if single_change(q)
+        && has(
+            draft,
+            r"第[一二三四五六七八九十0-9]+[章节段页]|目录|小节|文档.{0,12}下面",
+        )
+        && has(
+            draft,
+            r"(?i)(?:基于|提交号?|版本号?|commit)\s*[:：]?\s*[`]?[a-f0-9]{7,40}(?:[^a-f0-9]|$)",
+        )
+        && has(draft, "跑了|验证了|测了|用例|编译|测试通过|没测")
+    {
+        ids.push("IM25");
     }
 }
 
@@ -735,6 +790,37 @@ mod tests {
         ] {
             assert!(!hit(q, draft, None));
         }
+    }
+
+    #[test]
+    fn drafting_advice_keeps_required_detail() {
+        assert!(brief("帮我改下，列出步骤").contains("接手"));
+        assert!(brief("可以帮我打印吗").contains("卡住"));
+        assert!(brief("补上单位就行").contains("生效"));
+        assert!(!brief("私密原文").contains("私密原文"));
+        let review = |q: &str, s: &str| {
+            let mut ids = vec![];
+            check_turn(
+                &Context {
+                    question: q.into(),
+                    ..Context::default()
+                },
+                s,
+                &mut ids,
+            );
+            ids
+        };
+        let q = "能帮我导出发票吗";
+        let echo = "我导出不了，后台没权限，你能导出了发过去么";
+        assert_eq!(review(q, echo), ["IM24"]);
+        assert!(review(q, "我没权限，能帮我开下么").is_empty());
+        assert!(review(q, "导出不了，我没权限，你能确认下账号么").is_empty());
+        assert!(review("我来接手，怎么操作", echo).is_empty());
+        let long = "改在文档第二章，基于 a1b2c3d，跑了两个用例，未发布";
+        assert_eq!(review("改一下标题就好", long), ["IM25"]);
+        assert!(review("改一下标题就好，基于哪个提交", long).is_empty());
+        assert!(review("改一下就行", "改在第二章，全文还没校对").is_empty());
+        assert!(review("", long).is_empty());
     }
 
     #[test]
