@@ -166,6 +166,9 @@ pub struct Hit {
     pub file: String,
     pub line: usize,
     pub excerpt: String,
+    /// 说的是整条消息，不是某一行
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
     /// 口播模式（--shots）下命中所在的镜头 id
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shot: Option<String>,
@@ -778,6 +781,11 @@ fn parallel_runs(para: &str, start: usize, n: usize) -> Vec<(usize, Vec<String>)
         .collect()
 }
 
+/// 段内第一个符合的行，从 0 数
+fn line_with(text: &str, fits: impl Fn(&str) -> bool) -> usize {
+    text.lines().position(fits).unwrap_or(0)
+}
+
 struct Acc {
     hits: BTreeMap<&'static str, Vec<Hit>>,
 }
@@ -788,8 +796,16 @@ impl Acc {
             file: file.to_string(),
             line,
             excerpt,
+            whole: false,
             shot: None,
         });
+    }
+    /// 找得到是哪一行就报那一行，找不到就标明说的是整条。
+    fn push_chat(&mut self, id: &'static str, file: &str, line: Option<usize>, excerpt: String) {
+        self.push(id, file, line.unwrap_or(1), excerpt);
+        if let Some(hit) = self.hits.get_mut(id).and_then(|h| h.last_mut()) {
+            hit.whole = line.is_none();
+        }
     }
     fn take(&mut self, id: &str) -> Vec<Hit> {
         self.hits.remove(id).unwrap_or_default()
@@ -1014,7 +1030,8 @@ pub fn detect_context(
                         let found: Vec<&str> =
                             g.iter().copied().filter(|w| b.text.contains(w)).collect();
                         if found.len() >= 2 {
-                            acc.push("R14", &d.name, b.start, found.join(" / "));
+                            let at = line_with(&b.text, |l| found.iter().any(|w| l.contains(w)));
+                            acc.push("R14", &d.name, b.start + at, found.join(" / "));
                         }
                     }
                     let bangs = b.text.matches('！').count() + b.text.matches('!').count();
@@ -1022,7 +1039,7 @@ pub fn detect_context(
                         acc.push(
                             "F4",
                             &d.name,
-                            b.start,
+                            b.start + line_with(&b.text, |l| l.contains(['！', '!'])),
                             format!("本段 {} 个感叹号：{}", bangs, clip(b.text.trim(), 40)),
                         );
                     }
@@ -1053,10 +1070,13 @@ pub fn detect_context(
                 .collect::<Vec<_>>()
                 .join("\n");
             for id in crate::chat::findings(context_data, &raw, msg_han) {
-                acc.push(id, &d.name, 1, clip(&raw, 48));
+                let line = crate::chat::line_of(context_data, history, &raw, id, None);
+                let said = line.and_then(|n| raw.lines().nth(n - 1)).unwrap_or(&raw);
+                acc.push_chat(id, &d.name, line, clip(said, 48));
             }
             for (id, what) in crate::chat::in_context(context_data, history, &raw) {
-                acc.push(id, &d.name, 1, what);
+                let line = crate::chat::line_of(context_data, history, &raw, id, Some(&what));
+                acc.push_chat(id, &d.name, line, what);
             }
             let diagnostic = msg_han >= 120
                 && trace.find_iter(&message).take(3).count() == 3
