@@ -261,9 +261,16 @@ pub fn findings(ctx: &Context, draft: &str, n: usize) -> Vec<&'static str> {
     ids
 }
 
+/// 链接不算写法，也不算字数。后面直接接中文时，中文留下。
+fn without_links(text: &str) -> String {
+    Regex::new(r"https?://[^\s\p{Han}，。；！？、）】」]+")
+        .unwrap()
+        .replace_all(text, "")
+        .into_owned()
+}
+
 fn size(text: &str) -> usize {
-    let link = Regex::new(r"https?://\S+").unwrap();
-    link.replace_all(text, "")
+    without_links(text)
         .chars()
         .filter(|c| !c.is_whitespace())
         .count()
@@ -449,12 +456,18 @@ pub fn in_context(ctx: &Context, history: &[String], draft: &str) -> Vec<(&'stat
     }
 
     // 短句的开头结尾本来就容易一样，只比说了一段话的那几条。
+    // 几条都把链接放在最前面，不等于用同一句开头。
     let long = |s: &str| plain(body(s)).len() >= 20;
-    if long(draft) {
-        let recent: Vec<&str> = history
+    let said = &without_links(draft);
+    if long(said) {
+        let texts: Vec<String> = history
             .iter()
             .rev()
             .take(10)
+            .map(|s| without_links(s))
+            .collect();
+        let recent: Vec<&str> = texts
+            .iter()
             .map(String::as_str)
             .filter(|s| long(s))
             .collect();
@@ -463,13 +476,13 @@ pub fn in_context(ctx: &Context, history: &[String], draft: &str) -> Vec<(&'stat
             let c = plain(s);
             c[c.len() - 4..].iter().collect::<String>()
         };
-        let (a, z) = (open(draft), close(draft));
+        let (a, z) = (open(said), close(said));
         let same = |f: &dyn Fn(&str) -> bool| recent.iter().filter(|s| f(s)).count();
         if same(&|s| open(s) == a) >= 2 {
             found.push(("IM10", format!("又用「{a}」开头")));
         } else if same(&|s| close(s) == z) >= 2 {
             found.push(("IM10", format!("又用「{z}」结尾")));
-        } else if paragraphs(draft) >= 3 && same(&|s| paragraphs(s) >= 3) >= 2 {
+        } else if paragraphs(said) >= 3 && same(&|s| paragraphs(s) >= 3) >= 2 {
             found.push(("IM10", "最近几条都分成三段以上".into()));
         }
     }
@@ -695,6 +708,22 @@ mod tests {
         assert_eq!(seen(&[], "", &[a, b], c)[0].0, "IM10");
         assert!(seen(&[], "", &[a], c).is_empty());
         assert!(seen(&[], "", &["好的", "好的"], "好的").is_empty());
+        let l = |n: u8, w: &str| format!("https://example.com/pull/{n}\n{w}");
+        let (l1, l2) = (
+            l(1, "登录那块昨天已经合进去了，你那边拉一下看看效果"),
+            l(2, "接口说明都补上了，字段也写全了，前端照着接就行"),
+        );
+        assert!(seen(
+            &[],
+            "",
+            &[&l1, &l2],
+            &l(3, "排期表更新过了，你负责的两项看看日期对不对")
+        )
+        .is_empty());
+        assert_eq!(
+            seen(&[], "", &[&l(4, a), &l(5, b)], &l(6, c))[0],
+            ("IM10", "又用「这边查过」开头".to_string())
+        );
         let shape =
             |w: &str| format!("{w}今天已经发到测试环境\n\n正式环境还没有切换\n\n切之前告诉你");
         let old = [shape("导出"), shape("登录")];
