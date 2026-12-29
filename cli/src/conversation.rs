@@ -51,9 +51,11 @@ fn confirmed(s: &str) -> bool {
         )
 }
 
+const VERIFY: &str = "先核对刚才说的进度。说早了就更正实际状态，别用沉默掩盖误解。状态没变且没新问题、风险或待协助事项，就继续做。";
 const CONTINUE: &str =
     "对方刚确认范围。继续办，不用再应声报进度。还有问题、风险或要他处理的阻碍才说。";
-const ACKED: &str = "已接手，不重复应声或预告。只补新结果、风险或要对方决定的事，没有就先不回。";
+const ACKED: &str =
+    "已经应过，后续只说新结果、必要风险或待确认的事。准备做别写成已经动手，前面说早了要更正。";
 const DONE: &str = "对方说这件事已解决。核对还有没有未答的问题，没有就不回。";
 const TASK: &str =
     "新任务费时且没人接手时先简短应声。能直接答就答，必要的确认尽量一起问，保留风险。";
@@ -102,6 +104,8 @@ pub fn brief_json(input: &str) -> Result<&'static str, String> {
         RESULT
     } else if matches(&prompt, "还有|另外|再帮|通知我|告诉我|跟我说|回我|需要确认|别忘|等你|确认一下|记得|发给我|发我|请回复") {
         crate::chat::brief(&prompt)
+    } else if incoming.iter().all(|s| confirmed(s)) && matches(previous, "开始.{0,8}了|已经|已发|已提交|已上线|已完成|在做了|在跑了|正在|做好了|弄好了|发过了") {
+        VERIFY
     } else if confirmed(q) && incoming.iter().all(|s| confirmed(s)) && question(previous) {
         CONTINUE
     } else if question(&prompt) && matches(q,"干个活|帮个忙|问个事|帮我个忙|接个活") && q.chars().count()<22 && incoming.len()==1 {
@@ -146,6 +150,21 @@ mod tests {
         ];
         assert_eq!(hint(&history, false), CONTINUE);
         assert_ne!(hint(&history, true), CONTINUE);
+        assert_eq!(
+            hint(
+                &[("owner", "开始导入了，周末也算吗"), ("peer", "也要")],
+                false
+            ),
+            VERIFY
+        );
+        assert_eq!(
+            hint(&[("owner", "已经提交"), ("peer", "好")], false),
+            VERIFY
+        );
+        assert_ne!(
+            hint(&[("owner", "已经提交"), ("peer", "提交了么？")], false),
+            VERIFY
+        );
         assert_ne!(hint(&history[2..], false), CONTINUE);
         assert_eq!(hint(&[("owner", "我先看下"), ("peer", "好")], false), ACKED);
         for text in [
