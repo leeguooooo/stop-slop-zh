@@ -236,6 +236,15 @@ fn next_char(line: &str, end: usize) -> Option<char> {
 }
 
 /// 规则 1：排除「相当于」「特别是」「实在的」这类非程度用法
+fn courtesy(line: &str, start: usize, end: usize) -> bool {
+    if &line[start..end] != "说一声" {
+        return true;
+    }
+    // Only the adjoining clause can turn this particular match into a handoff.
+    let notice = Regex::new(r"(?:切换|上线|上架|发布|部署|合并|回滚|停机|发版|送印|发货|到货|开会|出发|交付|审批通过|到达|上(?:正式|测试|预发)(?:服|环境)|改完|测完|跑完|发完|到了)(?:以?[前后]|之[前后]|的?时候|时|了|完[了后]?)?[，, ]*(?:请|记得|麻烦|再|先|也|跟我|给我|在群里|和我|跟大家|跟我们|提醒我|一下|到时|到时候|\s)*$").unwrap();
+    !notice.is_match(&line[..start])
+}
+
 fn f_degree(line: &str, start: usize, end: usize) -> bool {
     let w = &line[start..end];
     let n = next_char(line, end);
@@ -467,7 +476,7 @@ fn line_rules() -> Vec<LineRule> {
             name: "回复类客套",
             pattern: r"说一声|随时找我|有需要(?:随时)?联系我|希望对你有(?:所)?帮助|有问题欢迎继续提|感谢理解",
             scope: Scope::Text,
-            filter: None,
+            filter: Some(courtesy),
             human: None,
             ai: None,
             advice: "删掉邀约和客套，直接写这件事需要什么（第四节）",
