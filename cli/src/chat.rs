@@ -202,11 +202,20 @@ fn single_change(q: &str) -> bool {
         && !Regex::new("验收|附件|下载|怎么测|测试结果|编译|版本号|提交号|我来试|我来测|我来验|基于哪|哪个提交|哪一版|测了什么|测到哪|验证范围").unwrap().is_match(q)
 }
 
+pub const PROACTIVE: &str = "主动找人办事，先说这次找谁做什么，带上必要的对象、时限和限制。同一个人提过名字就少用代词，别把另一件事顺带塞进来。";
+
+fn update(q: &str) -> bool {
+    Regex::new("已(?:经)?(?:完成|更新|提交|部署|上线|发了|做了)|上测试服了|上了测试|按.{1,10}(?:做的|实现|改了)|还没.{0,8}(?:测过|单独|验证)|有人接了|我来处理|我去.{0,8}(?:测|查|看)")
+        .unwrap().is_match(q)
+}
+
 /// Give the writer a small, fixed prompt. Never echo the incoming message.
 pub fn brief(question: &str) -> &'static str {
     let q = question.trim();
     if asks_for_steps(q) {
         "对方要接手。写清接手需要的步骤、版本和限制，别为了简短漏项。"
+    } else if update(q) && !asks_for_help(q) && !q.contains(['?', '？']) {
+        "对方报了进展。只补他还在等的决定、遗漏或新风险，不重复验收和分工。没人等答复也没有新信息，可以不回。"
     } else if asks_for_help(q) {
         "先答能做哪部分。卡住只说直接原因一次，确实需要对方时只问缺的那一步。别把整件事原样问回去，别替本人承诺。"
     } else if single_change(q) {
@@ -315,6 +324,52 @@ fn check_turn(ctx: &Context, draft: &str, ids: &mut Vec<&'static str>) {
     }
 }
 
+// These signals are drafting advice, never a reason to retry a send.
+fn conversation_advice(ctx: &Context, draft: &str, ids: &mut Vec<&'static str>) {
+    if matches!(ctx.audience, Some(Audience::Report)) {
+        return;
+    }
+    let q = ctx.question.trim();
+    let has = |s: &str, re: &str| Regex::new(re).unwrap().is_match(s);
+    let lead = body(draft)
+        .split(['。', '！', '!', '\n'])
+        .next()
+        .unwrap_or("");
+    if has(lead, "看过了|看了|读了|核对过了|对过了|确认过了")
+        && has(lead, "没问题|没有问题|没意见|没异议|没毛病|都对")
+        && has(lead, "一致|一样|对得上|相符|符合.{0,5}(?:约定|要求)")
+        && !has(lead, "不一致|不一样|不相符|不符合|未确认|没看|是否|[?？]")
+        && !has(q, "请逐项|逐条确认|逐一确认")
+    {
+        ids.push("IM26");
+    }
+    // Match independent pronouns, never identifiers such as DATA or quoted URLs.
+    let pronouns = draft
+        .split(|c: char| !(c.is_ascii_alphanumeric() || "_./:@-".contains(c)))
+        .filter(|s| *s == "TA")
+        .count();
+    if pronouns >= 2 && has(draft, "给|让|找|帮|那边|在线|本人|本地|联系|发|收到|拿到")
+    {
+        ids.push("IM27");
+    }
+    if q.is_empty() || asks_for_steps(q) {
+        return;
+    }
+    // Re-confirming a plan is different from supplying a missing result.
+    if has(
+        draft,
+        "照你.{0,6}来|按你.{0,6}(?:来|办|做)|照你说的|按原计划",
+    ) && has(draft, "都(?:会|要|能|有|带)|两种都|两个都")
+        && has(draft, "再告诉|告诉|跟.{1,10}说|通知|同步给")
+        && !has(q, "确认一下|确认下|能保证|谁负责|再说一遍")
+    {
+        let shared = pairs(q).intersection(&pairs(draft)).count();
+        if shared >= 5 {
+            ids.push("IM28");
+        }
+    }
+}
+
 fn check_audience(ctx: &Context, draft: &str, ids: &mut Vec<&'static str>) {
     let q = ctx.question.trim();
     if q.is_empty() || draft.is_empty() {
@@ -370,6 +425,7 @@ pub fn findings(ctx: &Context, draft: &str, n: usize) -> Vec<&'static str> {
     let hedge = Regex::new(HEDGES).unwrap();
     let mut ids = Vec::new();
     check_summary(ctx, draft, &hedge, &mut ids);
+    conversation_advice(ctx, draft, &mut ids);
     check_turn(ctx, draft, &mut ids);
     check_audience(ctx, draft, &mut ids);
     if lost_qualifier(&ctx.previous, draft, &hedge) {
@@ -790,6 +846,47 @@ mod tests {
         ] {
             assert!(!hit(q, draft, None));
         }
+    }
+
+    #[test]
+    fn shared_context_is_not_a_script() {
+        let advice = |q: &str, draft: &str| {
+            let mut ids = vec![];
+            conversation_advice(
+                &Context {
+                    question: q.into(),
+                    ..Context::default()
+                },
+                draft,
+                &mut ids,
+            );
+            ids
+        };
+        let q = "两个入口已经更新了，按约定做的。旧账号还没单独测过";
+        assert!(brief(q).contains("不回"));
+        assert_eq!(
+            advice(q, "@同事 方案看了，内容没问题，和商量的一样。还差旧账号"),
+            ["IM26"]
+        );
+        assert_eq!(advice("", "同事在线，给 TA 发下链接，TA 等着用"), ["IM27"]);
+        assert_eq!(
+            advice(
+                "网页和小程序都要支持，做好跟设计说一声",
+                "照你说的来，网页和小程序都会支持，做好告诉设计"
+            ),
+            ["IM28"]
+        );
+        for s in [
+            "好，我去测这两种",
+            "有一处不一致，其他没问题",
+            "看了，没问题，数量不一致",
+            "把 DATA 和 META 发我",
+            "给 TA 发一下",
+            "重试时会重复扣款，先别开",
+        ] {
+            assert!(advice(q, s).is_empty(), "{s}");
+        }
+        assert!(advice("请逐项确认", "看过了，没问题，和约定一致").is_empty());
     }
 
     #[test]
