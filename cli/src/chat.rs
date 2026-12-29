@@ -650,6 +650,18 @@ fn lost_replacement(old: &str, draft: &str) -> bool {
 /// 和前后几条放在一起才看得出来的问题。history 是本人已发的，从旧到新。
 pub fn in_context(ctx: &Context, history: &[String], draft: &str) -> Vec<(&'static str, String)> {
     let mut found = Vec::new();
+    let recent = if ctx.own.is_empty() {
+        history
+    } else {
+        &ctx.own
+    };
+    if !matches!(ctx.audience, Some(Audience::Report)) && crate::conversation::advise(recent, draft)
+    {
+        found.push((
+            "IM29",
+            "复核这轮是否已经应过，是否真的需要再报进度或承诺通知".into(),
+        ));
+    }
     chat_register(
         draft,
         if ctx.own.is_empty() {

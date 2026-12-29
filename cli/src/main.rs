@@ -2,6 +2,7 @@
 
 mod candidates;
 mod chat;
+mod conversation;
 mod guard;
 mod hook;
 mod prefs;
@@ -22,6 +23,7 @@ const USAGE: &str = "stop-slop —— 中文 AI 写作痕迹检测（只检测�
   stop-slop candidates --shots <shots.json|-> [--out 路径]
   stop-slop compare <改前> <改后> [--json] [--strict]
   stop-slop hook install|uninstall
+  stop-slop brief --conversation <对话文件|->  按本轮对话判断是否需要回复
   stop-slop brief --proactive     主动联系前的写作提示
   stop-slop brief <本轮问题文件|->   起草前给一条提示，不回显原话
   stop-slop prefs check (--hook | --transcript 会话记录 | --session 会话ID) [--text 正文] <偏好文件>...
@@ -199,6 +201,10 @@ fn run() -> Result<(), String> {
             Ok(())
         }
         "brief" => {
+            if args.len() == 3 && args[1] == "--conversation" {
+                println!("{}", conversation::brief_json(&read_input(&args[2])?)?);
+                return Ok(());
+            }
             if args.len() != 2 {
                 return Err("用法：stop-slop brief <本轮问题文件|->".into());
             }
