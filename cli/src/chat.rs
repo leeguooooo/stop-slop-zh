@@ -214,6 +214,10 @@ pub fn brief(question: &str) -> &'static str {
     let q = question.trim();
     if asks_for_steps(q) {
         "对方要接手。写清接手需要的步骤、版本和限制，别为了简短漏项。"
+    } else if Regex::new(r"(?:请|麻烦|帮忙|能否|帮我|你来|记得).{0,36}(?:试一下|试试|跑一遍|测下|测一|补测|验证|确认下|确认一下|看.{0,6}日志)").unwrap().is_match(q) {
+        "对方在请人核实。先看每个请求给谁，只回应分给自己的部分。能接手就简短确认，保留关键条件，别把待验证写成已通过。"
+    } else if q.split_whitespace().filter(|word| word.starts_with('@')).take(2).count() == 2 {
+        "分清每个人被问的事，只答与你有关的部分。别替别人表态，也别把原分工重新分派一遍。"
     } else if update(q) && !asks_for_help(q) && !q.contains(['?', '？']) {
         "对方报了进展。只补他还在等的决定、遗漏或新风险，不重复验收和分工。没人等答复也没有新信息，可以不回。"
     } else if asks_for_help(q) {
@@ -864,6 +868,9 @@ mod tests {
         };
         let q = "两个入口已经更新了，按约定做的。旧账号还没单独测过";
         assert!(brief(q).contains("不回"));
+        assert!(brief("@甲 麻烦用两种账号各试一下。\n@乙 按表填就行").contains("核实"));
+        assert!(brief("@甲 我来改。\n@乙 你等我消息就行").contains("每个人"));
+        assert!(brief("麻烦补测下，列出步骤").contains("接手"));
         assert_eq!(
             advice(q, "@同事 方案看了，内容没问题，和商量的一样。还差旧账号"),
             ["IM26"]
