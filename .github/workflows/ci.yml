@@ -43,3 +43,22 @@ jobs:
       - name: install.sh 语法检查
         working-directory: .
         run: sh -n install.sh
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: cli
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      # 式神就是这样调用它的：环境变量只给 PATH。
+      - shell: bash
+        run: |
+          printf '这个我看下，晚点回你。' > draft.txt
+          echo '["好的，我看看"]' | env -i PATH="$PATH" ./target/release/stop-slop.exe detect draft.txt --chat --history - --json > report.json
+          jq -e '.meta.mode == "chat" and any(.items[]; .id == "IM3")' report.json
