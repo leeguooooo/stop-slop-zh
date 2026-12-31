@@ -193,6 +193,12 @@ pub struct Item {
     pub hc3: Option<[f64; 2]>,
     /// 是否达到提示线
     pub flagged: bool,
+    /// 没检查：缺哪个参数。count 为 0 不代表没问题
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unchecked: Option<String>,
+    /// 指定的 audience 用不上这条规则
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub not_applicable: bool,
     pub hits: Vec<Hit>,
 }
 
@@ -1087,6 +1093,14 @@ pub fn detect_context(
                 let line = crate::chat::line_of(context_data, history, &raw, id, Some(&what));
                 acc.push_chat(id, &d.name, line, what);
             }
+            if let Some((no, n)) = crate::chat::point_per_line(context_data, &d.lines) {
+                acc.push(
+                    "IM30",
+                    &d.name,
+                    no,
+                    format!("从这行起连着 {n} 行，几乎每行一个完整的意思"),
+                );
+            }
             let diagnostic = msg_han >= 120
                 && trace.find_iter(&message).take(3).count() == 3
                 && investigation.is_match(&message);
@@ -1179,6 +1193,8 @@ pub fn detect_context(
             evidence: evidence.map(str::to_string),
             hc3: hc3_ref(id).map(|(h, a)| [h, a]),
             flagged,
+            unchecked: None,
+            not_applicable: false,
             hits,
         });
     };
@@ -1260,6 +1276,7 @@ pub fn detect_context(
             ("IM27","重复使用代词指派任务","能省略主语就省略。多人容易混淆时写名字，别猜性别。"),
             ("IM29","连续应声或进度后又预告","已经接手就不必每轮应声。需要对方协助时说清缺什么，保留真实风险和已约好的通知。"),
             ("IM28","把对方列过的分工又说一遍","只补新进展、实际限制和对方追问的时间。保留明确要求的逐项确认。"),
+            ("IM30","一行讲一个道理","只看得出排法，正常讲经过也常命中。确实在讲道理就先用一两句答对方问的那点，追问再展开。补背景、列步骤或对方要完整说明时保留。"),
             ("IM24","同一件事拒绝后又原样问回去","直接说卡在哪里。只问缺的前提或对方能否接手，不要把两个动作挤成一句。"),
             ("IM25","单项修改同时附上目录、版本和验证流水","说明改到哪、是否生效，留下读者真要用的定位信息和必要限制。"),
             ("IM20","求助变成反向派工","先说明能否接手和卡在哪。只请对方补你做不了的部分，确认由对方接手后再交接。"),
@@ -1298,7 +1315,7 @@ pub fn detect_context(
         ] {
             mk(
                 id,
-                if matches!(id, "IM24" | "IM25" | "IM26" | "IM27" | "IM28" | "IM29") { Level::H } else { Level::B },
+                if matches!(id, "IM24" | "IM25" | "IM26" | "IM27" | "IM28" | "IM29" | "IM30") { Level::H } else { Level::B },
                 "4.0",
                 name,
                 acc.take(id),
@@ -1383,6 +1400,17 @@ pub fn detect_context(
         "不要改",
         Some("人类是 AI 的十几倍，删了更不像人写"),
     );
+
+    if chat {
+        // 有命中就照常报命中，没命中才需要分清是查过还是没查
+        for item in items.iter_mut().filter(|i| i.count == 0) {
+            match crate::chat::skipped(context_data, history, &item.id) {
+                Some(crate::chat::Skip::Missing(what)) => item.unchecked = Some(what),
+                Some(crate::chat::Skip::NotApplicable) => item.not_applicable = true,
+                None => {}
+            }
+        }
+    }
 
     // 结构
     let sentence_cv = cv(&sent_lens);

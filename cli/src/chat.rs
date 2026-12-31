@@ -450,6 +450,124 @@ pub fn findings(ctx: &Context, draft: &str, n: usize) -> Vec<&'static str> {
     ids
 }
 
+/// 这条规则这次为什么没查。
+#[derive(Debug, PartialEq)]
+pub enum Skip {
+    /// 缺哪个参数
+    Missing(String),
+    /// 调用方指定的 audience 用不上这条规则
+    NotApplicable,
+}
+
+/// 只看输入够不够，不看草稿。每条的条件要和规则本身读的字段一致。
+pub fn skipped(ctx: &Context, history: &[String], id: &str) -> Option<Skip> {
+    let filled = |v: &[String]| v.iter().filter(|s| !s.trim().is_empty()).count();
+    let missing = |s: &str| Some(Skip::Missing(s.into()));
+    let few = |name: &str, need: usize, got: usize| {
+        (got < need).then(|| Skip::Missing(format!("{name}（至少 {need} 条，现在 {got} 条）")))
+    };
+    let report = matches!(ctx.audience, Some(Audience::Report));
+    let no_question = ctx.question.trim().is_empty();
+    // IM14、IM29 有 own 就只看 own
+    let own = filled(if ctx.own.is_empty() {
+        history
+    } else {
+        &ctx.own
+    });
+    match id {
+        "IM18" | "IM19" | "IM20" | "IM21" | "IM22" | "IM23" | "IM24" | "IM25" | "IM26" | "IM27"
+        | "IM28" | "IM29" | "IM30"
+            if report =>
+        {
+            Some(Skip::NotApplicable)
+        }
+        "IM17" => match ctx.audience {
+            Some(Audience::Message) => Some(Skip::NotApplicable),
+            Some(Audience::Report) if no_question => missing("question"),
+            Some(Audience::Report) => None,
+            None if no_question => missing("question 和 audience（给用户汇报时填 report）"),
+            None => missing("audience（给用户汇报时填 report）"),
+        },
+        "IM7" | "IM18" | "IM19" | "IM20" | "IM21" | "IM22" | "IM23" | "IM24" | "IM25" | "IM28"
+            if no_question =>
+        {
+            missing("question")
+        }
+        "IM3" => few("--history", 2, filled(history)),
+        "IM10" => {
+            let got = history
+                .iter()
+                .rev()
+                .take(10)
+                .filter(|s| long(&without_links(s)))
+                .count();
+            (got < 2).then(|| {
+                Skip::Missing(format!(
+                    "--history（最近 10 条里 20 字以上的至少 2 条，现在 {got} 条）"
+                ))
+            })
+        }
+        "IM6" if ctx.previous.trim().is_empty() => missing("previous"),
+        "IM9" => few(
+            "others",
+            5,
+            ctx.others.iter().filter(|s| size(s) > 0).count(),
+        ),
+        "IM11" if ctx.previous.trim().is_empty() && ctx.required_terms.is_empty() => {
+            missing("previous 或 required_terms")
+        }
+        "IM14" => few("own 或 --history", 2, own),
+        "IM15" if no_question && filled(&ctx.sources) == 0 && filled(&ctx.others) == 0 => {
+            missing("sources、question 或 others")
+        }
+        "IM16" if filled(&ctx.own) == 0 && filled(&ctx.assignments) == 0 => {
+            missing("own 或 assignments")
+        }
+        // 单条里的「还没弄完，弄完告诉你」不靠历史也查了，连续应声要靠历史
+        "IM29" => few("own 或 --history", 2, own),
+        _ => None,
+    }
+}
+
+/// 够长才比写法，短句的开头结尾本来就容易一样。
+fn long(s: &str) -> bool {
+    plain(body(s)).len() >= 20
+}
+
+/// 用单个换行连着排五行以上，几乎每行都能单独成句。返回首行行号和行数。
+/// 只看得出排法，分不清是在讲道理还是在讲经过，所以只提醒。
+pub fn point_per_line(ctx: &Context, lines: &[crate::text::Line]) -> Option<(usize, usize)> {
+    if matches!(ctx.audience, Some(Audience::Report)) || asks_for_steps(&ctx.question) {
+        return None;
+    }
+    let step = Regex::new(
+        r"^(?:先|再|然后|接着|第.{1,2}步|打开|点|进入?|填|输入|执行|运行|跑|下载|安装|复制|登录|重启|勾选)",
+    )
+    .unwrap();
+    let when = Regex::new(
+        r"昨[天晚]|前天|今[天早晚]|明[天早晚]|后天|早上|上午|中午|下午|晚上|刚才|刚刚|[上下本]个?(?:周|月)|周[一二三四五六日末]|月底|[0-9一二三四五六七八九十]+(?:点|号|日)",
+    )
+    .unwrap();
+    let numbered = Regex::new(r"^\s*(?:[-*•]|[(（]?\d+[.、)）])").unwrap();
+    lines
+        .split(|l| l.kind != crate::text::LineKind::Prose || numbered.is_match(&l.raw))
+        .find_map(|run| {
+            let full = run
+                .iter()
+                .filter(|l| {
+                    let s = l.text.trim();
+                    crate::text::han_count(s) >= 12
+                        && !s.ends_with(['，', ',', '、', '：', ':', '？', '?', '吗', '么'])
+                })
+                .count();
+            // 讲经过、排日程会带具体时间，讲道理很少带
+            let dated = run.iter().filter(|l| when.is_match(&l.text)).count();
+            let steps = run.iter().filter(|l| step.is_match(l.text.trim())).count();
+            (full >= 5 && full * 5 >= run.len() * 4 && steps * 2 < run.len() && dated < 2)
+                .then(|| (run[0].no, run.len()))
+        })
+}
+
 /// 单独拿哪一行出来也会命中，就是哪一行（从 1 数）。说的是整条时没有行号。
 pub fn line_of(
     ctx: &Context,
@@ -690,7 +808,6 @@ pub fn in_context(ctx: &Context, history: &[String], draft: &str) -> Vec<(&'stat
 
     // 短句的开头结尾本来就容易一样，只比说了一段话的那几条。
     // 几条都把链接放在最前面，不等于用同一句开头。
-    let long = |s: &str| plain(body(s)).len() >= 20;
     let said = &without_links(draft);
     if long(said) {
         let texts: Vec<String> = history
@@ -1180,5 +1297,138 @@ mod tests {
         )
         .is_empty());
         assert!(seen(&[], "", &[], "改密码和换总钥匙").is_empty());
+    }
+
+    fn point_lines(ctx: &Context, draft: &str) -> Option<(usize, usize)> {
+        point_per_line(ctx, &crate::text::Doc::parse("m", draft).lines)
+    }
+
+    #[test]
+    fn one_point_per_line_is_a_hint() {
+        let none = Context::default();
+        // 编的消息，一行一个道理
+        let lectures = [
+            "主要是先弄清楚读者是谁，再决定这句话要不要说\n模型默认会把知道的都讲一遍，所以看着像在上课\n词表只能挡住一部分套话，挡不住整段的节奏\n真正有用的是拿自己以前写的东西当参照\n每次改完都要跟原稿对一遍，免得把意思改没了\n语气词加得再多也没用，结构不变还是那个味道\n检测工具只负责提醒，最后改不改还是人来定\n用的时间长了，偏好记得越细，出来的东西就越像本人",
+            "拍夜景最重要的是稳，手抖一下整张就糊了\n感光度调得越高噪点越多，所以能低就尽量低\n快门放慢以后车灯会拉成线，画面就有了动感\n构图的时候留一点暗部，亮的地方才显得出来\n后期只是锦上添花，前面没拍好怎么修都救不回来",
+            "搜索结果的排序靠的是相关程度，不是发布时间\n标题里的词权重更高，所以标题要写得具体\n同一个词反复堆进去没有用，系统会判成垃圾内容\n用户点进来马上退出，也会被当成不相关\n想排得靠前，还是要把问题真正讲清楚\n外部链接有帮助，但来源要跟主题相关",
+            "我一般会先让它读我以前写过的东西再动笔\n写完以后换一个角度重读，看哪句是多余的\n太工整的地方反而要拆开，人说话没那么整齐\n专业词能不用就不用，对方听得懂最要紧\n实在拿不准就少写一句，留给对方来问",
+        ];
+        for s in lectures {
+            assert!(point_lines(&none, s).is_some(), "{s}");
+        }
+        // 正常聊天：几句背景、讲经过、列步骤、连着问、短句
+        let normal = [
+            "昨天那批样品到了，数量对得上\n有两箱外包装压坏了，里面没事\n我先收进仓库，明天再贴标签",
+            "上周跟供应商聊过一次，他们月底才有货\n我们这边库存还能撑十天左右\n中间差的几天打算先从旧仓调一批过来\n你看这样行不行，行的话我今天就去申请",
+            "昨天下午客户打电话来说收到的颜色不对\n我去仓库翻了单子，发现当时贴错了标签\n仓库那边已经找到正确的那批货了\n今天上午重新寄出去，预计周四能到\n客户那边我也打过电话解释了，对方没说什么",
+            "早上到现场的时候门还锁着，等了二十分钟\n物业说钥匙在另一个同事手里，他今天休假\n后来找保安开的门，进去以后发现灯不亮\n电工下午过来看过了，是总闸跳了\n现在灯已经好了，桌椅也都摆完了\n投影还没试，明天早上我提前过去试一下",
+            "今天地铁停了二十分钟，到公司都快十点了\n电梯又坏了一部，排队排到大门口\n中午想吃的那家店也关门装修了\n下午开会开到六点多才结束\n现在外面还在下雨，我没带伞",
+            "好的\n我看下\n这个是上周改的\n应该没问题\n你再试试\n不行喊我",
+            "到了\n在楼下\n你下来的时候顺便把那个蓝色的文件夹带上\n还有充电器\n谢谢",
+            "先打开后台，找到左边的导出菜单\n再选要导出的月份，格式选表格那一种\n点确定以后等一两分钟，文件会自动下载\n打开文件看一下第一列，日期对就没问题\n然后把文件发到群里，我来核对剩下的",
+            "1. 登录后台以后点左边的导出菜单\n2. 选好月份，格式选表格那一种就行\n3. 等一两分钟，文件会自动下载到本地\n4. 核对第一列日期，不对就重新导一次\n5. 把文件发到群里，剩下的我来核对",
+            "1、登录后台以后点左边的导出菜单\n2、选好月份，格式选表格那一种就行\n3、等一两分钟，文件会自动下载到本地\n4、核对第一列日期，不对就重新导一次\n5、把文件发到群里，剩下的我来核对",
+            "周五的场地是已经订好了还是要我去订\n投影和音响那边会提供吗\n大概多少人参加，要不要准备茶歇\n结束以后谁来收拾\n费用是先垫还是走公司的账",
+            "昨天说的那个方案我看完了，大方向没有意见。\n\n预算那块我觉得偏紧，建议多留一点余量。\n\n时间上我们这边没问题，下周一可以开始。",
+            "周一先把场地定下来\n周二去买材料，清单我晚点发群里\n周三大家一起布置，下班以后留一个小时\n周四彩排一遍，主要看话筒和灯光\n周五正式开始，早上八点到就行",
+        ];
+        for s in normal {
+            assert_eq!(point_lines(&none, s), None, "{s}");
+        }
+        // 空行隔开就不是单个换行；行号从那一段的首行算
+        assert_eq!(point_lines(&none, &lectures[0].replace('\n', "\n\n")), None);
+        let titled = format!("这么弄的\n\n{}", lectures[0]);
+        assert_eq!(point_lines(&none, &titled), Some((3, 8)));
+        // 对方要完整步骤，或者是给用户的汇报
+        let asked = Context {
+            question: "具体怎么操作，详细说下".into(),
+            ..Context::default()
+        };
+        assert_eq!(point_lines(&asked, lectures[0]), None);
+        let report = Context {
+            audience: Some(Audience::Report),
+            ..Context::default()
+        };
+        assert_eq!(point_lines(&report, lectures[0]), None);
+    }
+
+    #[test]
+    fn skipped_names_the_missing_input() {
+        let list = |n: usize| vec!["好的".to_string(); n];
+        let gone = |ctx: &Context, history: &[String], id: &str| match skipped(ctx, history, id) {
+            Some(Skip::Missing(s)) => s,
+            Some(Skip::NotApplicable) => "不适用".into(),
+            None => String::new(),
+        };
+        let none = Context::default();
+        for (id, what) in [
+            ("IM3", "--history"),
+            ("IM6", "previous"),
+            ("IM7", "question"),
+            ("IM9", "others（至少 5 条，现在 0 条）"),
+            ("IM10", "--history"),
+            ("IM11", "required_terms"),
+            ("IM14", "own"),
+            ("IM15", "sources"),
+            ("IM16", "assignments"),
+            ("IM17", "audience"),
+            ("IM18", "question"),
+            ("IM19", "question"),
+            ("IM20", "question"),
+            ("IM21", "question"),
+            ("IM22", "question"),
+            ("IM23", "question"),
+            ("IM24", "question"),
+            ("IM25", "question"),
+            ("IM28", "question"),
+            ("IM29", "--history"),
+        ] {
+            assert!(gone(&none, &[], id).contains(what), "{id}");
+        }
+        // 只看草稿就能查的
+        for id in [
+            "IM1", "IM2", "IM4", "IM5", "IM8", "IM12", "IM13", "IM26", "IM27", "IM30", "R1", "F1",
+        ] {
+            assert_eq!(skipped(&none, &[], id), None, "{id}");
+        }
+
+        // 全给了就都查过，只剩和 audience 不符的
+        let mut full = Context {
+            audience: Some(Audience::Message),
+            question: "弄好了么".into(),
+            previous: "还没".into(),
+            others: list(5),
+            own: list(2),
+            sources: list(1),
+            assignments: list(1),
+            ..Context::default()
+        };
+        let history = vec![
+            "这条是编的历史消息，写得长一点才会拿来比较开头结尾".to_string();
+            2
+        ];
+        let ids = (1..=30).map(|n| format!("IM{n}"));
+        for id in ids.clone().filter(|id| id != "IM17") {
+            assert_eq!(skipped(&full, &history, &id), None, "{id}");
+        }
+        // 历史全是短句，没有能比的
+        assert!(gone(&full, &list(9), "IM10").contains("现在 0 条"));
+        assert_eq!(gone(&full, &list(2), "IM17"), "不适用");
+        full.audience = Some(Audience::Report);
+        assert_eq!(skipped(&full, &list(2), "IM17"), None);
+        assert_eq!(gone(&full, &list(2), "IM20"), "不适用");
+
+        // 给了但不够数，空白的不算
+        full.others = vec![
+            "好".into(),
+            "行".into(),
+            " ".into(),
+            "嗯".into(),
+            "在".into(),
+        ];
+        assert_eq!(gone(&full, &[], "IM9"), "others（至少 5 条，现在 4 条）");
+        // own 不能代替 --history 的那两条
+        assert!(gone(&full, &[], "IM10").contains("--history"));
+        assert_eq!(skipped(&full, &[], "IM14"), None);
     }
 }
