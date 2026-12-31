@@ -32,6 +32,8 @@ pub fn text(r: &Report) -> String {
     );
 
     let mut quiet: Vec<String> = Vec::new();
+    let mut unchecked: Vec<(&str, Vec<&str>)> = Vec::new();
+    let mut unused: Vec<&str> = Vec::new();
     for lv in LEVELS {
         if lv == Level::C {
             let s = &r.structure;
@@ -53,7 +55,16 @@ pub fn text(r: &Report) -> String {
         let items: Vec<&Item> = r.items.iter().filter(|i| i.level == lv).collect();
         let shown: Vec<&&Item> = items.iter().filter(|i| i.count > 0).collect();
         for i in items.iter().filter(|i| i.count == 0) {
-            quiet.push(i.name.clone());
+            if let Some(what) = &i.unchecked {
+                match unchecked.iter_mut().find(|(w, _)| w == what) {
+                    Some((_, names)) => names.push(&i.name),
+                    None => unchecked.push((what, vec![&i.name])),
+                }
+            } else if i.not_applicable {
+                unused.push(&i.name);
+            } else {
+                quiet.push(i.name.clone());
+            }
         }
         if shown.is_empty() {
             continue;
@@ -112,6 +123,19 @@ pub fn text(r: &Report) -> String {
                 );
             }
         }
+    }
+    if !unchecked.is_empty() {
+        let _ = writeln!(o, "\n没检查（缺上下文，不代表没问题）：");
+        for (what, names) in &unchecked {
+            let _ = writeln!(o, "  缺 {what}：{}", names.join("；"));
+        }
+    }
+    if !unused.is_empty() {
+        let _ = writeln!(
+            o,
+            "\n不适用（和指定的 audience 不符）：{}",
+            unused.join("、")
+        );
     }
     if !quiet.is_empty() {
         let _ = writeln!(o, "\n无命中：{}", quiet.join("、"));
@@ -194,4 +218,72 @@ pub fn compare_md(before: &Report, after: &Report) -> String {
         before.meta.han, after.meta.han
     );
     o
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::chat::Context;
+    use crate::rules::{detect_context, Level};
+    use crate::text::Doc;
+
+    fn run(draft: &str, chat: bool, ctx: &Context) -> crate::rules::Report {
+        detect_context(&[Doc::parse("m", draft)], 5, chat, &[], ctx)
+    }
+    fn after<'a>(text: &'a str, head: &str) -> &'a str {
+        text.lines()
+            .find(|l| l.trim_start().starts_with(head))
+            .unwrap_or("")
+    }
+
+    #[test]
+    fn unchecked_rules_are_not_reported_clean() {
+        let name = "比群里的人长出几倍";
+        let r = run("行 我看下", true, &Context::default());
+        let out = super::text(&r);
+        assert!(after(&out, "缺 others（至少 5 条，现在 0 条）").contains(name));
+        let clean = after(&out, "无命中");
+        for i in r.items.iter().filter(|i| i.unchecked.is_some()) {
+            assert!(!clean.contains(&i.name), "{}", i.id);
+        }
+        let json = serde_json::to_value(&r).unwrap();
+        let of = |id: &str| {
+            json["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|i| i["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        assert!(of("IM9")["unchecked"].is_string());
+        assert!(of("IM8").get("unchecked").is_none());
+
+        let ctx = Context {
+            others: vec!["好的".into(); 5],
+            ..Context::default()
+        };
+        let out = super::text(&run("行 我看下", true, &ctx));
+        assert!(after(&out, "无命中").contains(name));
+        assert!(!out.contains("缺 others"));
+        // 有命中就照常报，不列进没检查
+        let long = run(&"字".repeat(61), true, &ctx);
+        assert!(long
+            .items
+            .iter()
+            .any(|i| i.id == "IM9" && i.flagged && i.unchecked.is_none()));
+
+        // 文章模式没有这一栏
+        let out = super::text(&run("行 我看下", false, &Context::default()));
+        assert!(!out.contains("没检查"));
+    }
+
+    #[test]
+    fn point_lines_never_block() {
+        let draft = "主要是先弄清楚读者是谁，再决定这句话要不要说\n模型默认会把知道的都讲一遍，所以看着像在上课\n词表只能挡住一部分套话，挡不住整段的节奏\n真正有用的是拿自己以前写的东西当参照\n每次改完都要跟原稿对一遍，免得把意思改没了\n语气词加得再多也没用，结构不变还是那个味道\n检测工具只负责提醒，最后改不改还是人来定\n用的时间长了，偏好记得越细，出来的东西就越像本人";
+        let r = run(draft, true, &Context::default());
+        let i = r.items.iter().find(|i| i.id == "IM30").unwrap();
+        assert_eq!((i.count, i.flagged, i.level), (1, false, Level::H));
+        let r = run(draft, false, &Context::default());
+        assert!(r.items.iter().all(|i| i.id != "IM30"));
+    }
 }
