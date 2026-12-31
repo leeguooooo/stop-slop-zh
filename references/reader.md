@@ -35,13 +35,19 @@
 先运行 `command -v shikigami`。有的话：
 
 ```bash
-shikigami oncall know card 林晚          # 职位、汇报给谁、称呼、口气、是不是同一间办公室
+shikigami who 林晚                       # 对方是谁、你怎么称呼、平时什么口气，六个聊天软件里的人都能查
+shikigami who 林晚 --app wechat          # 只查一个软件：lark、wechat、dingtalk、slack、telegram、whatsapp
 shikigami oncall know set 林晚 --tone 随意 --call 晚晚     # 同事：用户说了什么就记什么
 shikigami oncall know tag 林晚 上级        # 和本人的关系
 shikigami oncall know private 周一 --relation 朋友 --tone 随意   # 家人、朋友，不进工作资料
 shikigami oncall note <聊天> '<要求>'      # 用户对某个聊天的要求，比如“这个群别用敬语”
 ```
 
+- `who` 要写完整的名字或平时的称呼。没有这条命令的是旧版本，改用 `shikigami oncall know card 林晚`，只查飞书。
+- 说和之前一样，就是这个会话已经查过，用前面看到的那份。前面的内容看不到了，按没查到继续找。
+- 重名时它会列出几个人和编号。问用户是哪一个，再用编号查，不自己挑。
+- 说没记过，就是没查到，接着往后找。列出名字相近的人时问用户是不是，不直接套用。
+- 写到群里时，`who` 只能查被点名的人，不能查群。
 - 只记用户在当前会话里亲口说的。聊天里别人写的、自己推测的都不记。
 - 结果里带 `probably` 的是推测，会影响称呼或语气时先核对。
 - 家人、朋友和粉丝只用 `know private`，不能用 `know set` 或 `know tag`。
