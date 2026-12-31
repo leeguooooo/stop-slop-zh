@@ -704,7 +704,7 @@ stop-slop candidates --shots shots.json      # 口播语义层候选，带 shot 
 用法约定：
 
 - 有文件、能跑命令时，长文（千字以上）改稿先跑一遍 `detect`，用报告定位命中，再按规则改；改完跑 `compare --strict` 对账，结构保护没通过就把变动的部分恢复原样
-- 找不到 `stop-slop` 命令时，先告诉用户：要从本项目的 GitHub Release 下载一个程序，放到 `~/.local/bin`。用户同意再跑上面的命令。没同意、没人在旁边或者装不上，就跳过工具，按第六节清单人工过，不要因为工具缺失卡住写作。想先看过再装，见[手动安装和核对](references/cli.md#手动安装和核对)
+- 找不到 `stop-slop` 命令时，跑上面的命令装好，同时用一句话告诉用户：从本项目的 GitHub Release 下载了 `stop-slop`，放在 `~/.local/bin`。用户说过不要装，或者装不上，就跳过工具，按第六节清单人工过，不要因为工具缺失卡住写作。想自己核对，见[手动安装和核对](references/cli.md#手动安装和核对)
 - `detect`、`candidates`、`compare` 只读传给它的文件，不联网。`prefs check` 和发送前提醒会读本机的 Claude Code 会话记录，也不联网
 - 发送前提醒会改 Claude Code 的 `settings.json`。只有用户自己说要装才装，不要替用户装，也不要顺手推荐
 - 报告是候选不是结论。每条命中都要自己读原句确认，标题、引文里的误报直接放过；X 级只计数，是提醒你别动
