@@ -493,7 +493,20 @@ pub fn skipped(ctx: &Context, history: &[String], id: &str) -> Option<Skip> {
         {
             missing("question")
         }
-        "IM3" | "IM10" => few("--history", 2, filled(history)),
+        "IM3" => few("--history", 2, filled(history)),
+        "IM10" => {
+            let got = history
+                .iter()
+                .rev()
+                .take(10)
+                .filter(|s| long(&without_links(s)))
+                .count();
+            (got < 2).then(|| {
+                Skip::Missing(format!(
+                    "--history（最近 10 条里 20 字以上的至少 2 条，现在 {got} 条）"
+                ))
+            })
+        }
         "IM6" if ctx.previous.trim().is_empty() => missing("previous"),
         "IM9" => few(
             "others",
@@ -514,6 +527,11 @@ pub fn skipped(ctx: &Context, history: &[String], id: &str) -> Option<Skip> {
         "IM29" => few("own 或 --history", 2, own),
         _ => None,
     }
+}
+
+/// 够长才比写法，短句的开头结尾本来就容易一样。
+fn long(s: &str) -> bool {
+    plain(body(s)).len() >= 20
 }
 
 /// 用单个换行连着排五行以上，几乎每行都能单独成句。返回首行行号和行数。
@@ -790,7 +808,6 @@ pub fn in_context(ctx: &Context, history: &[String], draft: &str) -> Vec<(&'stat
 
     // 短句的开头结尾本来就容易一样，只比说了一段话的那几条。
     // 几条都把链接放在最前面，不等于用同一句开头。
-    let long = |s: &str| plain(body(s)).len() >= 20;
     let said = &without_links(draft);
     if long(said) {
         let texts: Vec<String> = history
@@ -1386,10 +1403,16 @@ mod tests {
             assignments: list(1),
             ..Context::default()
         };
+        let history = vec![
+            "这条是编的历史消息，写得长一点才会拿来比较开头结尾".to_string();
+            2
+        ];
         let ids = (1..=30).map(|n| format!("IM{n}"));
         for id in ids.clone().filter(|id| id != "IM17") {
-            assert_eq!(skipped(&full, &list(2), &id), None, "{id}");
+            assert_eq!(skipped(&full, &history, &id), None, "{id}");
         }
+        // 历史全是短句，没有能比的
+        assert!(gone(&full, &list(9), "IM10").contains("现在 0 条"));
         assert_eq!(gone(&full, &list(2), "IM17"), "不适用");
         full.audience = Some(Audience::Report);
         assert_eq!(skipped(&full, &list(2), "IM17"), None);
