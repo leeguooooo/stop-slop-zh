@@ -139,6 +139,8 @@ stop-slop --version
 shikigami --version
 ```
 
+第一行会运行本仓库的 [install.sh](install.sh)：从 GitHub Release 下载检测器，核对 sha256，放进 `~/.local/bin`。不需要管理员权限，也不改 Claude Code 的设置。想先看过再装，或者核对构建来源，见[手动安装和核对](references/cli.md#手动安装和核对)。
+
 已经安装 Shikigami 可以用 `shikigami upgrade` 升级。检测器提供两种 macOS 安装包，其他平台见[源码安装](references/cli.md#安装和升级)。单独更新技能不会更新这两个命令。
 
 | 入口 | 什么时候检查 |

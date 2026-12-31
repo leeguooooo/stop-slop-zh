@@ -691,7 +691,7 @@ AI 喜欢用 "时代 / 科技 / AI / 未来 / 行业 / 现实" 这类抽象主�
 `stop-slop` 是配套的命令行检测器，Rust 写的单文件二进制，只检测不改写，按本 Skill 的规则编号出分级报告：
 
 ```bash
-# 安装（macOS / Linux，装到 ~/.local/bin）
+# 安装（macOS，装到 ~/.local/bin/stop-slop，不需要管理员权限）
 curl -fsSL https://raw.githubusercontent.com/leeguooooo/stop-slop-zh/main/install.sh | sh
 
 stop-slop detect 稿子.md              # 分级报告：A 机械改 / B 建议改 / C 只报告 / F 指纹 / X 慎改 / H 人审
@@ -704,7 +704,9 @@ stop-slop candidates --shots shots.json      # 口播语义层候选，带 shot 
 用法约定：
 
 - 有文件、能跑命令时，长文（千字以上）改稿先跑一遍 `detect`，用报告定位命中，再按规则改；改完跑 `compare --strict` 对账，结构保护没通过就把变动的部分恢复原样
-- 找不到 `stop-slop` 命令时，先跑上面的安装命令；装不上就跳过工具，按第六节清单人工过，不要因为工具缺失卡住写作
+- 找不到 `stop-slop` 命令时，先告诉用户：要从本项目的 GitHub Release 下载一个程序，放到 `~/.local/bin`。用户同意再跑上面的命令。没同意、没人在旁边或者装不上，就跳过工具，按第六节清单人工过，不要因为工具缺失卡住写作。想先看过再装，见[手动安装和核对](references/cli.md#手动安装和核对)
+- `detect`、`candidates`、`compare` 只读传给它的文件，不联网。`prefs check` 和发送前提醒会读本机的 Claude Code 会话记录，也不联网
+- 发送前提醒会改 Claude Code 的 `settings.json`。只有用户自己说要装才装，不要替用户装，也不要顺手推荐
 - 报告是候选不是结论。每条命中都要自己读原句确认，标题、引文里的误报直接放过；X 级只计数，是提醒你别动
 - 脚本数不出的东西（同义重命名、衔接连环、比喻贴切度）仍然要读
 
