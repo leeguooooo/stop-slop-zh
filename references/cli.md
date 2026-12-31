@@ -13,7 +13,26 @@ curl -fsSL https://raw.githubusercontent.com/leeguooooo/stop-slop-zh/main/instal
 stop-slop --version
 ```
 
-默认安装到 `~/.local/bin`。如果版本不对，运行 `command -v stop-slop` 检查路径。安装脚本支持 `STOP_SLOP_INSTALL_DIR` 和 `STOP_SLOP_VERSION`。其他平台可以在安装 Rust 并下载本仓库后，从仓库根目录运行 `cargo install --path cli --locked`。
+默认安装到 `~/.local/bin`。如果版本不对，运行 `command -v stop-slop` 检查路径。安装脚本支持 `STOP_SLOP_INSTALL_DIR` 和 `STOP_SLOP_VERSION`。
+
+这行命令会下载并运行本仓库 `main` 分支上的 [install.sh](../install.sh)。脚本从 GitHub Release 取最新版的压缩包，核对 sha256，把 `stop-slop` 一个文件放进 `~/.local/bin`。它不用管理员权限，不改 shell 配置，也不改 Claude Code 的设置（除非你加上 `STOP_SLOP_HOOK=1`）。卸载时删掉 `~/.local/bin/stop-slop`，装过发送前提醒的先运行 `stop-slop hook uninstall`。
+
+### 手动安装和核对
+
+不想直接运行网上的脚本，可以自己下载。Intel 的 Mac 把 `aarch64` 换成 `x86_64`，要固定版本就把 `latest/download` 换成 `download/v1.29.1` 这样的版本号。
+
+```bash
+f=stop-slop-aarch64-apple-darwin.tar.gz
+curl -fLO "https://github.com/leeguooooo/stop-slop-zh/releases/latest/download/$f"
+curl -fLO "https://github.com/leeguooooo/stop-slop-zh/releases/latest/download/$f.sha256"
+shasum -a 256 -c "$f.sha256"
+gh attestation verify "$f" --repo leeguooooo/stop-slop-zh
+tar -xzf "$f" && mkdir -p ~/.local/bin && mv stop-slop ~/.local/bin/
+```
+
+校验和跟程序放在同一处，只能说明下载没有出错。`gh attestation verify` 查的是 GitHub 的构建证明，确认压缩包由本仓库的发布流程构建，需要装好并登录 [gh](https://cli.github.com)。v1.29.1 起的版本才有构建证明，更早的会查不到。
+
+其他平台可以在安装 Rust 并下载本仓库后，从仓库根目录运行 `cargo install --path cli --locked`。
 
 ## 起草前的提示
 
@@ -35,8 +54,10 @@ agent 有时没加载本 Skill 就把中文发出去了。装上这个钩子，�
 
 ```bash
 stop-slop hook install     # 改 ~/.claude/settings.json，原文件留一份备份
-stop-slop hook uninstall
+stop-slop hook uninstall   # 只去掉这个钩子，别的设置不动
 ```
+
+默认不装。助手只在用户明确要求时才运行 `hook install`，不自己装。
 
 安装时一起装：`curl -fsSL https://raw.githubusercontent.com/leeguooooo/stop-slop-zh/main/install.sh | STOP_SLOP_HOOK=1 sh`。每个会话最多拦一次。钩子只在本机看命令和会话记录，不联网。
 

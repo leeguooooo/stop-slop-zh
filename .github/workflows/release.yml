@@ -14,6 +14,9 @@ on:
 
 permissions:
   contents: write
+  # 签构建证明用，见 references/cli.md 的「手动安装和核对」
+  id-token: write
+  attestations: write
 
 jobs:
   build:
@@ -78,3 +81,11 @@ jobs:
           files: |
             stop-slop-${{ matrix.target }}.*
           fail_on_unmatched_files: true
+      # 手动补发旧 tag 时，证明里会写成当前分支的提交，对不上源码，所以不签
+      - name: build provenance
+        if: github.event_name == 'push'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            stop-slop-${{ matrix.target }}.tar.gz
+            stop-slop-${{ matrix.target }}.zip
